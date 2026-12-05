@@ -140,7 +140,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let urgent = active.first { $0.1.state == state && state != "clean" }
             let label = urgent.map { "\(appName): \($0.0.name), \(statusText($0.1))" } ?? "\(appName): all vaults clean"
             button.setAccessibilityLabel(label)
-            button.toolTip = label
+            // No toolTip: on macOS 27 a status-item tooltip can stick on screen and follow the pointer (stray banner).
             button.title = store.config.showFileCount && files > 0 ? "\(files)" : ""
         }
         // the card's answers are mirrored in the menu: keep the icon up while it shows
