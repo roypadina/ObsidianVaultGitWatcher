@@ -211,7 +211,7 @@ counts not yet sent, and nothing more is sent.
 
 **Bug reports and feature requests** you send from the app (**Report a Bug…** and **Request a Feature…** in the
 menu) go through the same relay and become public GitHub issues. They hold what you type, the app and Mac details
-shown under the checkbox (app and macOS version, Apple Silicon or Intel, how many vaults are watched, launch at login
+shown under the checkbox (app and macOS version, Apple Silicon or Intel, how many vaults are set up and watched, launch at login
 on/off, where git is installed; ticked by default, untick to leave them out) and, only if you tick it, the recent log reduced to
 fixed phrases with their times: app started (with how many vaults it watches), launch at login on or off, config file reloaded,
 a reminder shown (banner or dialog, with the number of files), or a commit or push failed. Never a vault name, path, remote URL or git

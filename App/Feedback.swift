@@ -55,9 +55,9 @@ enum FeedbackPrompt {
         func matches(_ pattern: String) -> Bool { rest.range(of: pattern, options: .regularExpression) != nil }
         let event: String
         if matches(#"^Started, watching \d+ of \d+ vaults$"#) || matches(#"^Launch at login (on|off)$"#) { event = rest }
-        else if matches(#"^Reloaded "#) { event = "Reloaded the config file" }
         else if let r = rest.range(of: #": reminder (banner|dialog), \d+ files$"#, options: .regularExpression) { event = String(rest[r].dropFirst(2)) }
         else if let r = rest.range(of: #": (push|commit) failed: "#, options: .regularExpression) { event = String(rest[r].dropFirst(2).prefix { $0 != ":" }) }
+        else if matches(#"^Reloaded "#) { event = "Reloaded the config file" }  // last: a vault named "Reloaded …" has its own lines above
         else { return nil }
         return String(line[stamp]) + event
     }
@@ -192,6 +192,7 @@ func feedbackSelftest() {
     let r = FeedbackPrompt.redactedLogLine
     let t = "2026-12-12T10:00:00 "
     precondition(r(t + "My Vault: reminder dialog, 3 files") == "2026-12-12T10:00:00 reminder dialog, 3 files", "reminder line")
+    precondition(r(t + "Reloaded Notes: reminder banner, 3 files") == t + "reminder banner, 3 files", "a vault named Reloaded… is still a reminder")
     precondition(r(t + "Started, watching 2 of 3 vaults") == t + "Started, watching 2 of 3 vaults", "start line")
     precondition(r(t + "Notes: push failed: git push -q: fatal: unable to access 'https://github.com/x/secret.git/'") == t + "push failed", "push failure loses its details")
     precondition(r(t + "Notes: commit failed: git -C /Users/x/Vault add: error") == t + "commit failed", "commit failure loses its details")
