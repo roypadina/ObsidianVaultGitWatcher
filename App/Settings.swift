@@ -8,7 +8,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // One size per pane (SET-8): General is a form, Vaults needs the width for its split view.
-private let generalSize = CGSize(width: 800, height: 780)
+@MainActor private var generalSize: CGSize { CGSize(width: 800, height: UsageData.endpoint().isEmpty ? 780 : 880) }  // +Usage Data section
 private let vaultsSize = CGSize(width: 800, height: 600)
 
 /// Real windows from a menu-bar-only app (MBX-15): Dock icon and menu bar while one is open, back to
@@ -99,6 +99,7 @@ enum SettingsWindow {
 struct GeneralPane: View {
     @EnvironmentObject var store: ConfigStore
     @SwiftUI.State private var note: (text: String, isError: Bool)?
+    @SwiftUI.State private var usageData = UsageData.enabled
 
     var body: some View {
         Form {
@@ -135,6 +136,13 @@ struct GeneralPane: View {
                 }
                 if let note { Text(note.text).font(.caption).foregroundStyle(note.isError ? .red : .secondary) }
             }
+            if !UsageData.endpoint().isEmpty {  // builds without a relay send nothing, so no switch either
+                Section("Usage Data") {
+                    Toggle("Share anonymous usage data", isOn: $usageData)
+                        .onChange(of: usageData) { UsageData.enabled = usageData }
+                    Caption("Once a day: app version, macOS version, which features are on and counts such as reminders shown, with a random ID that isn't tied to you or your Mac. Never vault names, paths or remote URLs. Turning this off deletes the ID.")
+                }
+            }
             Section("About") {
                 HStack(spacing: 12) {
                     Image(nsImage: NSApp.applicationIconImage)
@@ -157,6 +165,7 @@ struct GeneralPane: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { usageData = UsageData.enabled }
         .frame(width: generalSize.width, height: generalSize.height)
     }
 
@@ -695,9 +704,13 @@ func snapshotSettings(to dir: String) {
     store.statuses = Dictionary(store.vaults.map { ($0.cfg.id, currentStatus($0)) }, uniquingKeysWith: { a, _ in a })
     store.selection = store.config.vaults.first?.id
     var shots: [(name: String, view: AnyView, size: CGSize?)] = [
-        ("general", AnyView(GeneralPane()), generalSize), ("vaults", AnyView(VaultsPane()), vaultsSize),
+        ("general", AnyView(GeneralPane()), MainActor.assumeIsolated { generalSize }), ("vaults", AnyView(VaultsPane()), vaultsSize),
         ("about", AnyView(AboutView()), nil), ("welcome", AnyView(WelcomeView(onOpenSettings: {}, onDone: {})), nil),
     ]
+    if ProcessInfo.processInfo.environment["RENDER_FEEDBACK"] == "1" {  // dev: the card + form renders, and Settings with its Usage Data section (needs a FEEDBACK_ENDPOINT build)
+        MainActor.assumeIsolated { FeedbackPrompt.configure() }
+        shots += MainActor.assumeIsolated { feedbackShots() }
+    }
     var jobs: [(String, AnyView, CGSize?, NSAppearance.Name)] = []
     for shot in shots { jobs += [("\(shot.name)-light", shot.view, shot.size, .aqua), ("\(shot.name)-dark", shot.view, shot.size, .darkAqua)] }
     shots.removeAll()

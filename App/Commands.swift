@@ -27,6 +27,7 @@ func cliSnoozeHours(_ v: Vault, _ hoursStr: String) {
     var s = loadState(v)
     let now = Date()
     ensureTracking(&s, fingerprint(v), now)
+    usageCount("snoozes")
     s["due"] = isoString(now.addingTimeInterval((Double(hoursStr) ?? 1) * 3600))
     saveState(v, s)
 }
@@ -35,12 +36,14 @@ func cliSnoozeTomorrow(_ v: Vault) {
     var s = loadState(v)
     let now = Date()
     ensureTracking(&s, fingerprint(v), now)
+    usageCount("snoozes")
     s["due"] = isoString(nextDaily(now, v.cfg))
     saveState(v, s)
 }
 
 func cliSkip(_ v: Vault) {
     var s = loadState(v)
+    usageCount("skips")
     s["skipped"] = fingerprint(v)
     saveState(v, s)
 }

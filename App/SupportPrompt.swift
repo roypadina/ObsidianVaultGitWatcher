@@ -115,13 +115,17 @@ enum SupportPrompt {
         // Not now: a reminder, prompt or window of the app is up (or a check may open one), another vault
         // is still dirty (its reminder would cut the card short), a failure is fresh, nobody is at the desk,
         // or the microphone is on (a call).
-        guard !showing, NSApp.modalWindow == nil, !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }),
+        guard !showing, !FeedbackPrompt.showing, NSApp.modalWindow == nil, !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }),
               (NSApp.delegate as? AppDelegate)?.checkPending != true,
               !store.statuses.values.contains(where: { $0.files > 0 || $0.unpushed > 0 }),
               now.timeIntervalSince(lastFailure) > 3600, idleSeconds() < 10, !micInUse(),
-              let installDate = defaults.object(forKey: installDateKey) as? Date,
-              state.mayAsk(now: now, installDate: installDate, remindersResolved: defaults.integer(forKey: resolvedKey),
-                           appVersion: appVersion)
+              let installDate = defaults.object(forKey: installDateKey) as? Date
+        else { return }
+        // The feedback card goes first (it asks for words, not money); the two cards stay ≥ 14 days apart.
+        let resolved = defaults.integer(forKey: resolvedKey)
+        if FeedbackPrompt.maybeShow(now: now, installDate: installDate, uses: resolved, supportShownAt: state.shownAt.max()) { return }
+        guard FeedbackPrompt.mayShowSupport(now: now, appVersion: appVersion),
+              state.mayAsk(now: now, installDate: installDate, remindersResolved: resolved, appVersion: appVersion)
         else { return }
         state.recordShown(now)
         present()
@@ -129,13 +133,16 @@ enum SupportPrompt {
 
     /// `record: false` = the ⌥ menu preview: shows the real card but never touches the ask bookkeeping.
     static func present(record: Bool = true) {
-        guard !showing else { return }
+        guard !showing, !FeedbackPrompt.showing else { return }
         showing = true
         SupportPanel.show(remindersResolved: defaults.integer(forKey: resolvedKey),
                           vaultsWatched: store.active.count,
                           onAnswer: { answer in
                               if answer == .support { NSWorkspace.shared.open(koFiURL) }
-                              if record { state.record(answer, now: Date(), appVersion: appVersion) }
+                              guard record else { return }
+                              let name = switch answer { case .support: "supportCard_tip"; case .snooze: "supportCard_snooze"; case .never: "supportCard_never" }
+                              UsageData.count(name)
+                              state.record(answer, now: Date(), appVersion: appVersion)
                           },
                           onClosed: { showing = false; fade?.cancel(); refreshMenu() })
         refreshMenu()
@@ -151,6 +158,7 @@ enum SupportPrompt {
 
     /// The app's own reminder, prompt or window is opening: an unanswered card counts as "Ask me in 2 weeks".
     static func interrupted() {
+        FeedbackPrompt.interrupted()
         guard showing else { return }
         SupportPanel.respond(.snooze)
         SupportPanel.close()
@@ -159,12 +167,12 @@ enum SupportPrompt {
     /// The status menu is prebuilt: rebuild it for the mirrored answers, and keep the icon up for them.
     private static func refreshMenu() { (NSApp.delegate as? AppDelegate)?.refreshDisplay() }
 
-    private static func idleSeconds() -> TimeInterval {
+    static func idleSeconds() -> TimeInterval {
         CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
     }
 
     /// The default input device is recording for some app (a call, dictation). Reading it needs no mic permission.
-    private static func micInUse() -> Bool {
+    static func micInUse() -> Bool {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
                                                  mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var device = AudioObjectID(kAudioObjectUnknown)
@@ -181,11 +189,11 @@ enum SupportPrompt {
 /// runScheduledCheck runs on the check queue; the bookkeeping lives on the main thread.
 func noteReminder(_ v: Vault, conflict: Bool) { DispatchQueue.main.async { SupportPrompt.reminderShown(v, conflict: conflict) } }
 /// commitAndPush / pushNow failed (any thread).
-func noteGitFailure(_ v: Vault) { DispatchQueue.main.async { SupportPrompt.failed(v) } }
+func noteGitFailure(_ v: Vault) { usageCount("gitFailures"); DispatchQueue.main.async { SupportPrompt.failed(v) } }
 
 /// One dynamic colour from a light/dark pair (plus optional Increase Contrast variants), so every Color
 /// below flips with the appearance automatically.
-private func dyn(light: NSColor, dark: NSColor, hcLight: NSColor? = nil, hcDark: NSColor? = nil) -> Color {
+func dyn(light: NSColor, dark: NSColor, hcLight: NSColor? = nil, hcDark: NSColor? = nil) -> Color {
     Color(nsColor: NSColor(name: nil) {
         switch $0.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) {
         case .darkAqua: dark
@@ -197,7 +205,7 @@ private func dyn(light: NSColor, dark: NSColor, hcLight: NSColor? = nil, hcDark:
 }
 
 /// The card's colours (MeetAlert's Theme values; this app has no theme file).
-private enum Theme {
+enum Theme {
     /// Card base tint over .regularMaterial. Navy-ink, not neutral black.
     static let ink = dyn(light: NSColor(red: 1.00, green: 1.00, blue: 1.00, alpha: 0.45),
                          dark: NSColor(red: 0.05, green: 0.07, blue: 0.13, alpha: 0.55))
@@ -205,6 +213,11 @@ private enum Theme {
                           dark: NSColor(red: 1.00, green: 0.37, blue: 0.36, alpha: 1),    // #FF5E5B
                           hcLight: NSColor(red: 0.64, green: 0.14, blue: 0.13, alpha: 1), // #A32320
                           hcDark: NSColor(red: 1.00, green: 0.53, blue: 0.51, alpha: 1))  // #FF8783
+    /// Accent of the feedback card's buttons (MeetAlert's `calm`, so the card looks the same in every app).
+    static let calm = dyn(light: NSColor(red: 0.00, green: 0.416, blue: 0.522, alpha: 1), // #006A85
+                          dark: NSColor(red: 0.24, green: 0.88, blue: 1.00, alpha: 1),     // #3DE1FF
+                          hcLight: NSColor(red: 0.00, green: 0.35, blue: 0.44, alpha: 1),  // #005A70
+                          hcDark: NSColor(red: 0.50, green: 0.92, blue: 1.00, alpha: 1))   // #7FEBFF
     /// Ink text on the bright dark-mode fill, white on the deep light-mode fill.
     static let onSignal = dyn(light: .white, dark: NSColor(red: 0.05, green: 0.07, blue: 0.13, alpha: 1))
 }
