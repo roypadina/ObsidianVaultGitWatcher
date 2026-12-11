@@ -60,7 +60,7 @@ one menu bar icon, any number of vaults, each with its own schedule.
 <p align="center">
   <img src="docs/screenshots/reminder.png" alt="The reminder dialog: changed files, a commit message field, a snooze picker and the Commit, Snooze and Skip buttons" width="320">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/general.png" alt="Settings, General tab: launch at login, menu bar icon, log file, config export and import, About" width="480">
+  <img src="docs/screenshots/general.png" alt="Settings, General tab: launch at login, menu bar icon, log file, config export and import, usage data, About" width="480">
 </p>
 
 <p align="center">
@@ -213,7 +213,8 @@ counts not yet sent, and nothing more is sent.
 menu) go through the same relay and become public GitHub issues. They hold what you type, the app and Mac details
 shown under the checkbox (app and macOS version, Apple Silicon or Intel, how many vaults are watched, launch at login
 on/off, where git is installed; ticked by default, untick to leave them out) and, only if you tick it, the recent log reduced to
-fixed phrases: when a reminder was shown, or a commit or push failed, never a vault name, path, remote URL or git
+fixed phrases with their times: app started (with how many vaults it watches), launch at login on or off, config file reloaded,
+a reminder shown (banner or dialog, with the number of files), or a commit or push failed. Never a vault name, path, remote URL or git
 message. Source builds (without the release relay) open GitHub in your browser instead and send nothing.
 
 ## Updating

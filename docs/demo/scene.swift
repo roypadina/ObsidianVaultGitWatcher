@@ -49,12 +49,15 @@ func menuBarImage(for state: String) -> NSImage {
 private let menuRows: [MenuMock.Row] = [
     .item("Notes — 3 files uncommitted", symbol: "exclamationmark.circle", submenu: true),   // AppDelegate.swift:164-165
     .item("Journal — Clean", symbol: "checkmark.circle", submenu: true),                    // AppDelegate.swift:164-165
-    .separator,                                                                             // :196
-    .item("Settings…", key: "⌘,"),                                                          // :197
-    .separator,                                                                             // :198
-    .item("About Obsidian Vault Git Watcher"),                                              // :199  "About \(appName)", appName = About.swift:6
-    .item("Support on Ko-fi ☕"),                                                            // :200
-    .item("Quit Obsidian Vault Git Watcher", key: "⌘Q"),                                    // :201
+    .separator,                                                                             // :226
+    .item("Settings…", key: "⌘,"),                                                          // :227
+    .separator,                                                                             // :228
+    .item("Report a Bug…"),                                                                 // :229
+    .item("Request a Feature…"),                                                            // :234
+    .separator,                                                                             // :235
+    .item("About Obsidian Vault Git Watcher"),                                              // :236  "About \(appName)", appName = About.swift:6
+    .item("Support on Ko-fi ☕"),                                                            // :237
+    .item("Quit Obsidian Vault Git Watcher", key: "⌘Q"),                                    // :242
 ]
 
 // The same menu after the commit: Notes is clean now (Core.swift:310 statusText "Clean", Core.swift:290 symbolName "checkmark.circle").

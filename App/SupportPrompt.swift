@@ -213,9 +213,11 @@ enum Theme {
                           dark: NSColor(red: 1.00, green: 0.37, blue: 0.36, alpha: 1),    // #FF5E5B
                           hcLight: NSColor(red: 0.64, green: 0.14, blue: 0.13, alpha: 1), // #A32320
                           hcDark: NSColor(red: 1.00, green: 0.53, blue: 0.51, alpha: 1))  // #FF8783
-    /// Accent of the feedback card's buttons: deep blue in light, bright blue in dark (`onSignal` reads on both).
-    static let calm = dyn(light: NSColor(red: 0.10, green: 0.36, blue: 0.78, alpha: 1),
-                          dark: NSColor(red: 0.45, green: 0.72, blue: 1.00, alpha: 1))
+    /// Accent of the feedback card's buttons (MeetAlert's `calm`, so the card looks the same in every app).
+    static let calm = dyn(light: NSColor(red: 0.00, green: 0.416, blue: 0.522, alpha: 1), // #006A85
+                          dark: NSColor(red: 0.24, green: 0.88, blue: 1.00, alpha: 1),     // #3DE1FF
+                          hcLight: NSColor(red: 0.00, green: 0.35, blue: 0.44, alpha: 1),  // #005A70
+                          hcDark: NSColor(red: 0.50, green: 0.92, blue: 1.00, alpha: 1))   // #7FEBFF
     /// Ink text on the bright dark-mode fill, white on the deep light-mode fill.
     static let onSignal = dyn(light: .white, dark: NSColor(red: 0.05, green: 0.07, blue: 0.13, alpha: 1))
 }
@@ -450,7 +452,7 @@ struct SupportPromptView: View {
                 Button("Ask me in 2 weeks") { answer(.snooze) }.buttonStyle(SupportButtonStyle())
                 Button("Nope, don't ask again") { answer(.never) }.buttonStyle(SupportButtonStyle())
             }
-            Text("I only ask after a vault is back in sync — at most 3× a year for a tip.")
+            Text("I only ask after a vault is back in sync — at most 3× a year.")
                 .font(.system(size: 10.5)).foregroundStyle(.secondary)
                 .padding(.top, 3)
         }

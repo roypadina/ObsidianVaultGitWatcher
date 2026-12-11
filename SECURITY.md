@@ -14,7 +14,7 @@ and the report disclosed, with credit unless you prefer otherwise.
 
 ## Scope
 
-The app runs entirely on-device. Its network traffic is the `git push` you configure, to your
+Your vault contents and commits stay on your Mac. The app's network traffic is the `git push` you configure, to your
 own remote, the once-a-day update check if you allow it when asked (it downloads the
 release feed from GitHub and sends nothing about you), one anonymous usage report a day that you can turn off
 (Settings → General → Usage Data; fields listed in the README's Privacy section), and a bug report or feature

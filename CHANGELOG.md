@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Anonymous usage data, sent once a day (app and macOS version, which features are on, counts such as reminders shown). Turn it off in Settings → General → Usage Data. Details in the README.
 
 ### Changed
-- The Ko-fi card now says "at most 3× a year for a tip". It and the feedback card never appear within 14 days of each other, and after you send a bug report the Ko-fi card waits until the next version or 30 days.
+- The Ko-fi card and the feedback card never appear within 14 days of each other, and after you send a bug report the Ko-fi card waits until the next version or 30 days.
 - Tipped on Ko-fi? Add your Ko-fi name to a feature request and it goes to the front of the queue.
 
 ## [0.5.3] - 2026-12-05

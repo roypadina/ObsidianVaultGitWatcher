@@ -707,7 +707,10 @@ func snapshotSettings(to dir: String) {
         ("general", AnyView(GeneralPane()), MainActor.assumeIsolated { generalSize }), ("vaults", AnyView(VaultsPane()), vaultsSize),
         ("about", AnyView(AboutView()), nil), ("welcome", AnyView(WelcomeView(onOpenSettings: {}, onDone: {})), nil),
     ]
-    if ProcessInfo.processInfo.environment["RENDER_FEEDBACK"] == "1" { shots += MainActor.assumeIsolated { feedbackShots() } }  // dev: the card + form renders
+    if ProcessInfo.processInfo.environment["RENDER_FEEDBACK"] == "1" {  // dev: the card + form renders, and Settings with its Usage Data section (needs a FEEDBACK_ENDPOINT build)
+        MainActor.assumeIsolated { FeedbackPrompt.configure() }
+        shots += MainActor.assumeIsolated { feedbackShots() }
+    }
     var jobs: [(String, AnyView, CGSize?, NSAppearance.Name)] = []
     for shot in shots { jobs += [("\(shot.name)-light", shot.view, shot.size, .aqua), ("\(shot.name)-dark", shot.view, shot.size, .darkAqua)] }
     shots.removeAll()

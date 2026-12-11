@@ -198,6 +198,15 @@ func feedbackSelftest() {
     precondition(r(t + "Reloaded /Users/x/Library/Application Support/x/config.json") == t + "Reloaded the config file", "reload loses the path")
     precondition(r(t + "Can't write /Users/x/Library/LaunchAgents/x.plist: denied") == nil && r("fatal: not a git repository") == nil, "anything else is dropped")
 
+    // The GitHub fallback (no relay): this repo's issue-form field ids, and a URL that stays short for Hebrew and emoji.
+    let app = FeedbackApp(name: "App", slug: "app", repo: "roypadina/ObsidianVaultGitWatcher")
+    let long = FeedbackClient.githubURL(app, kind: .bug, title: "באג", details: String(repeating: "התראה 🔔 ", count: 600), diagnostics: ["v1"])
+    precondition(long.absoluteString.utf8.count <= 6000 && long.absoluteString.contains("what-happened="), "fallback URL stays short")
+    let items = URLComponents(url: FeedbackClient.githubURL(app, kind: .feature, title: "A & B", details: "x", diagnostics: ["v1"]), resolvingAgainstBaseURL: false)!.queryItems!
+    precondition(items.first { $0.name == "template" }?.value == "feature_request.yml" && items.first { $0.name == "title" }?.value == "A & B"
+                 && items.first { $0.name == "problem" }?.value == "x\n\nv1", "fallback prefills the feature template")
+    precondition(UsageData.bucket(0) == "0" && UsageData.bucket(4) == "3-5" && UsageData.bucket(50) == "11+", "buckets")
+
     // The usage snapshot carries enums, booleans and buckets only.
     var c = AppConfig()
     c.vaults = [VaultConfig(path: "/Users/x/Secret Vault")]
@@ -207,6 +216,14 @@ func feedbackSelftest() {
     let u = MainActor.assumeIsolated { FeedbackPrompt.usageSettings(c, launchAtLogin: true, updateChecks: false) }
     precondition(Set(u.keys) == ["vaults", "watched", "push", "banner", "trackedOnly", "quietDefault", "customRemote", "obsidianLink",
                                  "iconWhenNeeded", "fileCount", "customLog", "launchAtLogin", "updateChecks"], "usage settings keys")
+    // The whole report: its keys, and no name anywhere in it. (report() makes the install ID; drop it again if this run made it.)
+    let idKey = "usageDataInstallID", hadID = UserDefaults.standard.string(forKey: idKey) != nil
+    let report = MainActor.assumeIsolated { UsageData.report(installDate: Date(timeIntervalSinceNow: -10 * 86400), settings: u, counts: ["reminders": 3], now: Date()) }
+    if !hadID { UserDefaults.standard.removeObject(forKey: idKey) }
+    precondition(Set(report.keys) == ["app", "install", "day", "version", "build", "os", "arch", "lang", "installAge", "settings", "counts"]
+                 && report["installAge"] as? String == "8-30", "report keys")
+    let text = String(data: try! JSONSerialization.data(withJSONObject: report), encoding: .utf8)!
+    precondition(!text.contains("Secret") && !text.contains("Diary") && !text.contains("example.org") && !text.contains("private"), "report holds no names")
     precondition(u.values.allSatisfy { $0.count <= 8 } && u["customRemote"] == "true" && u["customLog"] == "true"
                  && !u.values.contains { $0.contains("Secret") || $0.contains("Diary") || $0.contains("example") }, "usage settings hold no names")
 }

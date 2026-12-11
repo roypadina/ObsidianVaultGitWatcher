@@ -156,7 +156,7 @@ private struct CardButtonStyle: ButtonStyle {
         let accent: Color
         let onAccent: Color
         let prominent: Bool
-        @State private var hover = false
+        @SwiftUI.State private var hover = false  // qualified: this app defines its own `State` (Core.swift)
         @Environment(\.colorSchemeContrast) private var contrast
 
         var body: some View {
