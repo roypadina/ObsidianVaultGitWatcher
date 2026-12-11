@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
+### Added
+- **Report a Bug…** and **Request a Feature…** in the menu: write it in the app and it becomes a GitHub issue, no GitHub account needed. You choose whether to include the app and Mac details (versions, how many vaults are watched, launch at login, where git is installed) and the recent log, cut down to fixed phrases: never a vault name, path or remote URL.
+- Now and then, after a vault is back in sync, a small card asks whether anything is broken or missing. "Don't Ask Again" stops it for good.
+- Anonymous usage data, sent once a day (app and macOS version, which features are on, counts such as reminders shown). Turn it off in Settings → General → Usage Data. Details in the README.
+
+### Changed
+- The Ko-fi card now says "at most 3× a year for a tip". It and the feedback card never appear within 14 days of each other, and after you send a bug report the Ko-fi card waits until the next version or 30 days.
+- Tipped on Ko-fi? Add your Ko-fi name to a feature request and it goes to the front of the queue.
+
 ## [0.5.3] - 2026-12-05
 
 ### Fixed

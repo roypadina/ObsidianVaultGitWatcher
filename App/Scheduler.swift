@@ -26,6 +26,7 @@ func runScheduledCheck(_ v: Vault) {
 
     let lines = statusLines(v)
     noteReminder(v, conflict: lines.contains { changeLine($0).hasPrefix("Conflict: ") })
+    usageCount("reminders")
     if v.cfg.notify == .banner { // a banner can't take an answer: treat it like a dismissed dialog
         notify("\(lines.count) file\(lines.count == 1 ? "" : "s") uncommitted. Commit from the menu bar.", title: v.title)
         logLine("\(v.name): reminder banner, \(lines.count) files")
@@ -42,8 +43,10 @@ func runScheduledCheck(_ v: Vault) {
     case "Commit" where commitAndPush(v, msg):
         s.removeAll()
     case "Skip these changes":
+        usageCount("skips")
         s["skipped"] = fp
     case "Snooze":
+        usageCount("snoozes")
         s["due"] = isoString(snoozeUntil)
     default: // dismissed / timed out / commit failed -> next daily reminder
         s["due"] = isoString(nextDaily(now, v.cfg))
@@ -61,6 +64,7 @@ func selftest() {
     let hour: TimeInterval = 3600
     var s: State = [:]
     supportPromptSelftest()
+    feedbackSelftest()
 
     precondition(["M Welcome.md", " M Welcome.md", "?? Daily/", "A  a.md", " D b.md", "R  c.md -> d.md", "UU e.md", "!! f"].map(changeLine)
         == ["Modified: Welcome.md", "Modified: Welcome.md", "New: Daily/", "New: a.md", "Deleted: b.md", "Renamed: c.md -> d.md", "Conflict: e.md", "!! f"], "reminder wording")

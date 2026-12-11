@@ -34,6 +34,12 @@ done
 lipo -create "build/$APP_NAME-arm64" "build/$APP_NAME-x86_64" -output "$APP/Contents/MacOS/$APP_NAME"
 rm -f "build/$APP_NAME-arm64" "build/$APP_NAME-x86_64"
 cp Info.plist "$APP/Contents/Info.plist"
+# Relay for Report a Bug + usage data: release builds only, never committed, so forks and source builds post nowhere.
+if [ -n "${FEEDBACK_ENDPOINT:-}" ]; then
+  case "$FEEDBACK_ENDPOINT" in https://*) ;; *) echo "FEEDBACK_ENDPOINT must start with https://" >&2; exit 1;; esac
+  /usr/libexec/PlistBuddy -c "Add :FeedbackEndpoint string '$FEEDBACK_ENDPOINT'" "$APP/Contents/Info.plist"
+fi
+echo "FeedbackEndpoint: ${FEEDBACK_ENDPOINT:-none (reports open GitHub in the browser, no usage data)}"
 cp Assets/icons/AppIcon.icns Assets/icons/menubar.png Assets/icons/menubar@2x.png "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Frameworks"
 ditto "$SPARKLE/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"  # ditto keeps its symlinks

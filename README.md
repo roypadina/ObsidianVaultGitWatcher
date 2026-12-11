@@ -116,7 +116,7 @@ Left to right: clean, changes waiting for a reminder, error (missing folder, not
 commits not pushed), snoozed, skipped. The menu has one submenu per vault ("Notes — 3 files
 uncommitted") with **Commit & push…**, **Snooze**, **Skip these changes**, **Push**, **Open
 vault folder**, **Open in Obsidian** and **Vault Settings…**, then **Settings…** (⌘,),
-**About**, **Support on Ko-fi ☕** and **Quit Obsidian Vault Git Watcher**.
+**Report a Bug…**, **Request a Feature…**, **About**, **Support on Ko-fi ☕** and **Quit Obsidian Vault Git Watcher**.
 
 While Settings, About or Welcome is open, the app also shows in the Dock and gets a normal
 menu bar (About, Settings…, Hide, Quit, Window, and Help, which opens the
@@ -185,11 +185,36 @@ credentials.
 
 ## Privacy
 
-Everything runs on your Mac. The app makes no network connections of its own besides the update
-check, and that only with your permission: it asks once (on its second launch) whether to check for
-updates automatically; with your yes it downloads the release feed from GitHub once a day, sending
-nothing about you. The other traffic is the `git push` you configure, to your own remote. No
-analytics, no telemetry.
+Your vaults are read and committed on your Mac only. The app's own network calls are: the update
+check (it asks once, on its second launch, whether to check automatically; with your yes it downloads
+the release feed from GitHub once a day, sending nothing about you), one anonymous usage report a day
+(on by default, see below), and a bug report or feature request when you send one. The other traffic
+is the `git push` you configure, to your own remote.
+
+**Usage data (on by default).** Once a day the app sends one anonymous report, so I can see which
+versions and features are used and what to fix next. It never holds vault names, paths, remote URLs,
+commit messages or anything that identifies you. It holds:
+
+- a random ID made on your Mac (not tied to you, your Mac or your Apple ID), the day, the app version and build, the macOS major version (for example 27), Apple Silicon or Intel, and your language;
+- how long ago the app was installed, in ranges (0, 1, 2–7, 8–30, 31–90, 91+ days);
+- which features are on: booleans, choices and count ranges (0, 1–2, 3–5, 6–10, 11+), such as how many vaults you watch, whether they push, banner or dialog reminders, launch at login and update checks ([the full list](App/Feedback.swift), `usageSettings()`);
+- counts since the last report: reminders shown, commits, pushes, snoozes, skips and git failures, and which button you chose on the feedback and Ko-fi cards.
+
+The complete list of fields is one function: `UsageData.report` in [UsageData.swift](App/UsageData.swift).
+The report goes through a small relay I run on Cloudflare, which stores it (without your IP address) and
+forwards it to [TelemetryDeck](https://telemetrydeck.com) (EU-hosted, built for privacy). Neither stores
+your IP address. The first report waits at least 24 hours after you install or update to a version that has the switch.
+
+**Turn it off:** Settings → General → Usage Data, or
+`defaults write com.roypadina.ObsidianVaultGitWatcher usageDataEnabled -bool false`. Off deletes the random ID and any
+counts not yet sent, and nothing more is sent.
+
+**Bug reports and feature requests** you send from the app (**Report a Bug…** and **Request a Feature…** in the
+menu) go through the same relay and become public GitHub issues. They hold what you type, the app and Mac details
+shown under the checkbox (app and macOS version, Apple Silicon or Intel, how many vaults are watched, launch at login
+on/off, where git is installed; ticked by default, untick to leave them out) and, only if you tick it, the recent log reduced to
+fixed phrases: when a reminder was shown, or a commit or push failed, never a vault name, path, remote URL or git
+message. Source builds (without the release relay) open GitHub in your browser instead and send nothing.
 
 ## Updating
 
@@ -232,7 +257,7 @@ rm -rf /Applications/ObsidianVaultGitWatcher.app "$HOME/Library/Application Supp
 
 ## Feature requests and contributions
 
-Have an idea for Obsidian Vault Git Watcher? [Request a feature](https://github.com/roypadina/ObsidianVaultGitWatcher/issues/new?template=feature_request.yml) and say what you're trying to do; that matters more than the exact feature. Found a bug? [Report it](https://github.com/roypadina/ObsidianVaultGitWatcher/issues/new?template=bug_report.yml).
+Have an idea for Obsidian Vault Git Watcher? Use **Request a Feature…** in the menu bar menu (no GitHub account needed), or [request a feature](https://github.com/roypadina/ObsidianVaultGitWatcher/issues/new?template=feature_request.yml) and say what you're trying to do; that matters more than the exact feature. Found a bug? Use **Report a Bug…** in the same menu, or [report it](https://github.com/roypadina/ObsidianVaultGitWatcher/issues/new?template=bug_report.yml).
 
 Code is welcome too: small, focused pull requests, and an issue first for anything bigger. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

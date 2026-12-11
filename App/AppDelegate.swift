@@ -56,7 +56,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
 
-        MainActor.assumeIsolated { SupportPrompt.start() }
+        MainActor.assumeIsolated { FeedbackPrompt.configure(); SupportPrompt.start() }
         applyConfig() // also the catch-up check: covers login and "was quit for a while"
         logLine("Started, watching \(store.active.count) of \(store.vaults.count) vaults")
         // first run of an installed copy: start at login by default (a reminder app has to run)
@@ -126,9 +126,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func show(_ statuses: [(Vault, Status)]) {
         refreshPending = false
-        let supportShowing = MainActor.assumeIsolated {
+        let (supportShowing, feedbackShowing) = MainActor.assumeIsolated {
             SupportPrompt.update(statuses)
-            return SupportPrompt.showing
+            FeedbackPrompt.sendIfDue()
+            return (SupportPrompt.showing, FeedbackPrompt.showing)
         }
         store.statuses = Dictionary(statuses.map { ($0.0.cfg.id, $0.1) }, uniquingKeysWith: { a, _ in a })
         let active = statuses.filter { $0.0.cfg.enabled }
@@ -144,8 +145,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             button.title = store.config.showFileCount && files > 0 ? "\(files)" : ""
         }
         // the card's answers are mirrored in the menu: keep the icon up while it shows
-        statusItem.isVisible = store.config.menuBarIcon == .always || ["pending", "error"].contains(state) || supportShowing
-        statusItem.menu = buildMenu(active, supportShowing: supportShowing)
+        statusItem.isVisible = store.config.menuBarIcon == .always || ["pending", "error"].contains(state) || supportShowing || feedbackShowing
+        statusItem.menu = buildMenu(active, supportShowing: supportShowing, feedbackShowing: feedbackShowing)
         rearmTimer()
         if refreshAgain { refreshAgain = false; refreshDisplay() }
     }
@@ -164,8 +165,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// One submenu per watched vault, titled with the vault name and its status.
-    func buildMenu(_ statuses: [(Vault, Status)], supportShowing: Bool) -> NSMenu {
+    func buildMenu(_ statuses: [(Vault, Status)], supportShowing: Bool, feedbackShowing: Bool) -> NSMenu {
         let menu = NSMenu()
+        if feedbackShowing { // the feedback card is mouse-only; same four answers here
+            menu.addItem(.sectionHeader(title: "Feedback for \(appName)"))
+            for (tag, title) in ["Report a Bug…", "Request a Feature…", "Not Now", "Don't Ask Again"].enumerated() {
+                let item = menu.addItem(withTitle: title, action: #selector(answerFeedback), keyEquivalent: "")
+                item.target = self
+                item.tag = tag
+            }
+            menu.addItem(.separator())
+        }
         if supportShowing { // the receipt card is mouse-only; same three answers here
             menu.addItem(.sectionHeader(title: "Support \(appName)"))
             for (tag, title) in ["Tip a Coffee on Ko-fi ☕", "Ask Me in 2 Weeks", "Don't Ask Again"].enumerated() {
@@ -215,6 +225,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: MainActor.assumeIsolated { Updates.menuTitle }, action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Report a Bug…", action: #selector(reportBug), keyEquivalent: "").target = self
+        let previewFeedback = menu.addItem(withTitle: "Show Feedback Prompt Now", action: #selector(previewFeedbackCard), keyEquivalent: "")
+        previewFeedback.target = self
+        previewFeedback.keyEquivalentModifierMask = .option // hold ⌥: preview the feedback card without recording an ask
+        previewFeedback.isAlternate = true
+        menu.addItem(withTitle: "Request a Feature…", action: #selector(requestFeature), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "About \(appName)", action: #selector(about), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Support on Ko-fi ☕", action: #selector(koFi), keyEquivalent: "").target = self
@@ -349,6 +366,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func answerSupport(_ sender: NSMenuItem) {
         let answer: [SupportPromptState.Answer] = [.support, .snooze, .never]
         MainActor.assumeIsolated { SupportPanel.respond(answer[sender.tag]); SupportPanel.close() }
+    }
+
+    @MainActor @objc func reportBug() { FeedbackWindow.show(.bug) }
+
+    @MainActor @objc func requestFeature() { FeedbackWindow.show(.feature) }
+
+    @MainActor @objc func previewFeedbackCard() { FeedbackPrompt.present(record: false) }
+
+    @objc func answerFeedback(_ sender: NSMenuItem) {
+        let answer: [FeedbackPromptState.Answer] = [.report(.bug), .report(.feature), .notNow, .never]
+        MainActor.assumeIsolated { FeedbackCardPanel.answer(answer[sender.tag]) }
     }
 
     @objc func previewSupport() { MainActor.assumeIsolated { SupportPrompt.present(record: false) } }
