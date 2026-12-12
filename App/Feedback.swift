@@ -221,7 +221,7 @@ func feedbackSelftest() {
     let idKey = "usageDataInstallID", hadID = UserDefaults.standard.string(forKey: idKey) != nil
     let report = MainActor.assumeIsolated { UsageData.report(installDate: Date(timeIntervalSinceNow: -10 * 86400), settings: u, counts: ["reminders": 3], now: Date()) }
     if !hadID { UserDefaults.standard.removeObject(forKey: idKey) }
-    precondition(Set(report.keys) == ["app", "install", "day", "version", "build", "os", "arch", "lang", "installAge", "settings", "counts"]
+    precondition(Set(report.keys) == ["app", "install", "day", "version", "build", "os", "arch", "lang", "installAge", "settings", "counts", "otherApps"]
                  && report["installAge"] as? String == "8-30", "report keys")
     let text = String(data: try! JSONSerialization.data(withJSONObject: report), encoding: .utf8)!
     precondition(!text.contains("Secret") && !text.contains("Diary") && !text.contains("example.org") && !text.contains("private"), "report holds no names")
