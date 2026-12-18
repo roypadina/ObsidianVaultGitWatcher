@@ -62,6 +62,7 @@ enum SettingsWindow {
     private static var window: NSWindow?
 
     static func show(vaultsTab: Bool = false, userAction: Bool = true) {
+        if userAction && window?.isVisible != true { UsageData.count("settingsOpened") }  // not the first-run open, not a raise
         let w = window ?? make()
         window = w
         if vaultsTab { (w.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 1 }
@@ -140,7 +141,7 @@ struct GeneralPane: View {
                 Section("Usage Data") {
                     Toggle("Share anonymous usage data", isOn: $usageData)
                         .onChange(of: usageData) { UsageData.enabled = usageData }
-                    Caption("Once a day: app version, macOS version, which features are on and counts such as reminders shown, with a random ID that isn't tied to you or your Mac. Never vault names, paths or remote URLs. Turning this off deletes the ID.")
+                    Caption("Once a day: app version, macOS version, how the app was installed, its update settings, which features are on and counts such as reminders shown, launches and Settings opened, with a random ID that isn't tied to you or your Mac. Never vault names, paths or remote URLs. Turning this off deletes the ID.")
                 }
             }
             Section("About") {

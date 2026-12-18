@@ -27,6 +27,7 @@ enum FeedbackPrompt {
             onBugSent: { state.recordBugSent(now: Date(), appVersion: appVersion) })
         UsageData.slug = "obsidianvaultgitwatcher"
         UsageData.endpoint = { FeedbackWindow.app.endpoint }
+        UsageData.start()
     }
 
     /// Facts for a bug report: counts and states only. Never a vault name, path or remote.
@@ -124,6 +125,14 @@ enum FeedbackPrompt {
             "customLog": String(c.logFile != AppConfig().logFile),
             "launchAtLogin": String(launchAtLogin),
             "updateChecks": String(updateChecks),
+            "vaultNamed": String(vs.contains { !$0.name.isEmpty }),
+            "timeCustom": String(vs.contains { $0.reminderTime != "10:00" }),
+            "daysCustom": String(vs.contains { Set($0.reminderDays) != Set(1...7) }),
+            "snoozeCustom": String(vs.contains { $0.snoozeHours != [1, 3] }),
+            "commitMsgCustom": String(vs.contains { $0.commitMessage != "Vault update {date}" }),
+            "ignoreCustom": String(vs.contains { $0.ignore != VaultConfig(path: "").ignore }),
+            "quietMins": { let q = vs.map(\.quietMinutes)
+                return q.allSatisfy { $0 == 60 } ? "default" : q.allSatisfy { $0 < 60 } ? "short" : q.allSatisfy { $0 > 60 } ? "long" : "mixed" }(),
         ]
     }
 
@@ -216,7 +225,12 @@ func feedbackSelftest() {
     c.logFile = "/Users/x/private.log"
     let u = MainActor.assumeIsolated { FeedbackPrompt.usageSettings(c, launchAtLogin: true, updateChecks: false) }
     precondition(Set(u.keys) == ["vaults", "watched", "push", "banner", "trackedOnly", "quietDefault", "customRemote", "obsidianLink",
-                                 "iconWhenNeeded", "fileCount", "customLog", "launchAtLogin", "updateChecks"], "usage settings keys")
+                                 "iconWhenNeeded", "fileCount", "customLog", "launchAtLogin", "updateChecks", "vaultNamed", "timeCustom",
+                                 "daysCustom", "snoozeCustom", "commitMsgCustom", "ignoreCustom", "quietMins"], "usage settings keys")
+    // The kit's shared parts (same UsageData.swift in every app).
+    precondition(UsageData.launchCounts(wasRunning: true) == ["launches", "uncleanExits"] && UsageData.launchCounts(wasRunning: false) == ["launches"]
+                 && UsageData.installSource(app: URL(fileURLWithPath: "/tmp/X.app"), sandboxed: true, caskrooms: ["/nonexistent"]) == "unknown",
+                 "usage kit")
     // The whole report: its keys, and no name anywhere in it. (report() makes the install ID; drop it again if this run made it.)
     let idKey = "usageDataInstallID", hadID = UserDefaults.standard.string(forKey: idKey) != nil
     let report = MainActor.assumeIsolated { UsageData.report(installDate: Date(timeIntervalSinceNow: -10 * 86400), settings: u, counts: ["reminders": 3], now: Date()) }
