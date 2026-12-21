@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-- Usage data (when on) also says how the app was installed (Homebrew or download), Sparkle's update settings, launches and whether the last run quit normally, how often you open Settings, and whether each per-vault setting is the default or changed (never names, paths, messages or ignore patterns). README › Privacy lists every field.
+## [0.6.1] - 2026-12-22
 
 ### Changed
-- The daily usage report also says which of my other apps are installed on the same Mac (app names from a fixed list, nothing else), so I can see which apps are used together.
+- Usage data (when on) also says how the app was installed (Homebrew or download), Sparkle's update settings, launches and whether the last run quit normally, how often you open Settings, and whether each per-vault setting is the default or changed (never names, paths, messages or ignore patterns). README › Privacy lists every field.
+- The daily usage report also says which of my other apps are installed on the same Mac (app names from a fixed list, nothing else), so I can see which apps are used together. The text under Settings → General → Usage Data says so too.
 
 ## [0.6.0] - 2026-12-12
 

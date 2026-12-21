@@ -141,7 +141,7 @@ struct GeneralPane: View {
                 Section("Usage Data") {
                     Toggle("Share anonymous usage data", isOn: $usageData)
                         .onChange(of: usageData) { UsageData.enabled = usageData }
-                    Caption("Once a day: app version, macOS version, how the app was installed, its update settings, which features are on and counts such as reminders shown, launches and Settings opened, with a random ID that isn't tied to you or your Mac. Never vault names, paths or remote URLs. Turning this off deletes the ID.")
+                    Caption("Once a day: app version, macOS version, how the app was installed, its update settings, which features are on, counts such as reminders shown, launches and Settings opened, and which of my other apps are installed, with a random ID that isn't tied to you or your Mac. Never vault names, paths or remote URLs. Turning this off deletes the ID.")
                 }
             }
             Section("About") {
