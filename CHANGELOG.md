@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Usage data (when on) also says how the app was installed (Homebrew or download), Sparkle's update settings, launches and whether the last run quit normally, how often you open Settings, and whether each per-vault setting is the default or changed (never names, paths, messages or ignore patterns). README › Privacy lists every field.
 - The daily usage report also says which of my other apps are installed on the same Mac (app names from a fixed list, nothing else), so I can see which apps are used together. The text under Settings → General → Usage Data says so too.
+- The Ko-fi and feedback cards no longer appear while you are typing, holding a mouse button or using a menu.
+- An open Ko-fi or feedback card closes when the Mac sleeps or locks, as if you chose "Ask me in 2 weeks" or "Not Now".
+- The Ko-fi card closes after 2 minutes without input, as if you chose "Ask me in 2 weeks".
 
 ## [0.6.0] - 2026-12-12
 

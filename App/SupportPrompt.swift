@@ -80,6 +80,10 @@ enum SupportPrompt {
     /// Launch: the first launch of a version with the card starts its 7-day wait.
     static func start() {
         if defaults.object(forKey: installDateKey) == nil { defaults.set(Date(), forKey: installDateKey) }
+        // Sleep or lock: nobody is looking, so no new card, and an open one counts as "Ask me in 2 weeks".
+        let leave: @Sendable (Notification) -> Void = { _ in MainActor.assumeIsolated { pending?.cancel(); interrupted() } }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: leave)
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main, using: leave)
     }
 
     /// runScheduledCheck is reminding about `v` (dialog or banner).
@@ -114,11 +118,12 @@ enum SupportPrompt {
     private static func maybeShow(now: Date = Date()) {
         // Not now: a reminder, prompt or window of the app is up (or a check may open one), another vault
         // is still dirty (its reminder would cut the card short), a failure is fresh, nobody is at the desk,
-        // or the microphone is on (a call).
+        // someone is typing, holding a mouse button or in a menu, or the microphone is on (a call).
         guard !showing, !FeedbackPrompt.showing, NSApp.modalWindow == nil, !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }),
               (NSApp.delegate as? AppDelegate)?.checkPending != true,
               !store.statuses.values.contains(where: { $0.files > 0 || $0.unpushed > 0 }),
-              now.timeIntervalSince(lastFailure) > 3600, idleSeconds() < 10, !micInUse(),
+              now.timeIntervalSince(lastFailure) > 3600, idleSeconds() < 10, idleSeconds(.keyDown) > 2,
+              NSEvent.pressedMouseButtons == 0, RunLoop.main.currentMode != .eventTracking, !menuOpen(), !micInUse(),
               let installDate = defaults.object(forKey: installDateKey) as? Date
         else { return }
         // The feedback card goes first (it asks for words, not money); the two cards stay ≥ 14 days apart.
@@ -146,11 +151,10 @@ enum SupportPrompt {
                           },
                           onClosed: { showing = false; fade?.cancel(); refreshMenu() })
         refreshMenu()
-        fade = Task {  // unanswered for 5 minutes at the desk (time away doesn't count): "Ask me in 2 weeks"
-            var atDesk: TimeInterval = 0
-            while atDesk < 300, !Task.isCancelled {
+        fade = Task {  // unanswered for 5 minutes, or 2 minutes without input (walked off): "Ask me in 2 weeks"
+            for _ in 0..<20 where !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(15))
-                if idleSeconds() <= 120 { atDesk += 15 }
+                if idleSeconds() > 120 { break }
             }
             if !Task.isCancelled { interrupted() }
         }
@@ -167,8 +171,20 @@ enum SupportPrompt {
     /// The status menu is prebuilt: rebuild it for the mirrored answers, and keep the icon up for them.
     private static func refreshMenu() { (NSApp.delegate as? AppDelegate)?.refreshDisplay() }
 
-    static func idleSeconds() -> TimeInterval {
-        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+    /// Seconds since the last input (or since the last key press).
+    static func idleSeconds(_ type: CGEventType = CGEventType(rawValue: ~0)!) -> TimeInterval {
+        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: type)
+    }
+
+    /// Another app's menu is on screen (a pop-up-menu-level window). Reads only layer, owner pid and alpha, which
+    /// need no Screen Recording permission (window names would).
+    private static func menuOpen() -> Bool {
+        let me = Int(getpid()), level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        return (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [])
+            .contains {
+                $0[kCGWindowLayer as String] as? Int == level && $0[kCGWindowOwnerPID as String] as? Int != me
+                    && ($0[kCGWindowAlpha as String] as? Double ?? 0) > 0
+            }
     }
 
     /// The default input device is recording for some app (a call, dictation). Reading it needs no mic permission.
