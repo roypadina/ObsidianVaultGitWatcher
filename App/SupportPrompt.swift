@@ -44,6 +44,7 @@ struct SupportPromptState: Codable, Equatable {
 
     mutating func recordShown(_ now: Date) {
         shownAt = shownAt.filter { $0 > now.addingTimeInterval(-365 * Self.day) } + [now]
+        snoozedUntil = now.addingTimeInterval(14 * Self.day)  // a quit or shutdown with the card open saves no answer: count it as a snooze
     }
 
     mutating func record(_ answer: Answer, now: Date, appVersion: String) {
@@ -685,6 +686,10 @@ func supportPromptSelftest() {
     s = SupportPromptState()
     for d in [10.0, 40, 70] { s.recordShown(install.addingTimeInterval(d * day)) }
     precondition(!mayAsk(s, day: 300) && mayAsk(s, day: 376), "at most 3 asks per rolling 365 days")
+
+    s = SupportPromptState()
+    s.recordShown(install.addingTimeInterval(10 * day))
+    precondition(!mayAsk(s, day: 10.1) && mayAsk(s, day: 24), "a card cut off by a quit counts as a snooze")
 
     let old = try! JSONDecoder().decode(SupportPromptState.self, from: Data(#"{"snoozedUntil":10,"later":"x"}"#.utf8))
     precondition(old.snoozedUntil == Date(timeIntervalSinceReferenceDate: 10) && old.shownAt.isEmpty && old.neverAt == nil,
