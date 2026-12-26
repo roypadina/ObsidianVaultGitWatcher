@@ -26,8 +26,8 @@ if [ ! -d "$SPARKLE/Sparkle.framework" ]; then
 fi
 
 # The shared look, a Swift package: the release's sources at one commit, compiled into the app.
-PDS_VERSION=0.1.5
-PDS_COMMIT=a9cf3997e8dda9ef9b8baeb55e3a8e4b674fd5e6
+PDS_VERSION=0.1.9
+PDS_COMMIT=c976152edfb2c7cb8cbe44ae4a53858f84cbd69e
 PDS=build/PadinaDesignSystem-$PDS_VERSION
 [ -d "$PDS" ] || git clone -q --depth 1 --branch "$PDS_VERSION" https://github.com/roypadina/PadinaDesignSystem "$PDS"
 [ "$(git -C "$PDS" rev-parse HEAD)" = "$PDS_COMMIT" ] || { echo "$PDS is not commit $PDS_COMMIT" >&2; exit 1; }

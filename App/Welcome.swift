@@ -50,7 +50,7 @@ struct WelcomeView: View {
                 "Add any Obsidian vault that is a git repository with a remote. Folders you don't add are never touched.")
             row("questionmark.circle", "Icon missing?",
                 "Open the app again from Applications to get Settings. If Show the icon is set to Only when a vault needs attention, the icon hides while every vault is clean.")
-            VStack(alignment: .leading, spacing: 4) { LaunchAtLoginToggle() }
+            PDGroup { LaunchAtLoginToggle() }
             SupportBox()
             HStack {
                 Button("Open Settings", action: onOpenSettings).pdButton(tip: "Add a vault in Settings › Vaults")

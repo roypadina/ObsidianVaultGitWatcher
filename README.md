@@ -28,7 +28,7 @@ one menu bar icon, any number of vaults, each with its own schedule.
 
 <br>
 
-<img src="docs/screenshots/vaults.png" alt="Settings, Vaults tab: four vaults with their live status (3 files uncommitted, clean, snoozed, not watched) and the selected vault's settings" width="640">
+<img src="docs/screenshots/vaults.png" alt="Settings, Vaults page: four vaults with their live status (3 files uncommitted, clean, snoozed, not watched) and the selected vault's settings" width="640">
 
 </div>
 
@@ -67,7 +67,7 @@ one menu bar icon, any number of vaults, each with its own schedule.
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/general.png" alt="Settings, General tab: launch at login, menu bar icon, log file, config export and import, usage data, About" width="480">
+  <img src="docs/screenshots/general.png" alt="Settings, General page: launch at login, menu bar icon, log file, config export and import, usage data, About" width="480">
 </p>
 
 <p align="center">
@@ -110,7 +110,7 @@ and open it again (the running copy keeps the old version until it restarts).
 
 1. Open the app. The first time, a **Welcome** window explains what it does and where the
    icon is, and has the launch-at-login switch. Click **Open Settings** to go to the
-   **Vaults** tab. (Open it again any time from Settings → General → **Welcome Guide…**.)
+   **Vaults** page. (Open it again any time from Settings → General → **Welcome Guide…**.)
 2. Click **+** and choose your vault folder. It must be the top folder of a git repository
    with a remote (`git init` and `git remote add origin <url>` first if it isn't).
 3. That's it. The menu bar icon shows the most urgent state across your vaults:
@@ -139,7 +139,7 @@ lost behind other apps. It goes back to menu bar only when you close it.
 
 ### Settings
 
-**Vaults** tab: the list on the left shows every vault with its live status and a checkbox
+**Vaults** page: the list on the left shows every vault with its live status and a checkbox
 to watch it or not without removing it. **+** adds a vault (only a git repository with a
 remote is accepted), **−** or Delete removes one after a confirmation (the folder and its
 git history are never touched), drag or right-click to reorder. On the right, the selected
@@ -161,7 +161,7 @@ vault's settings:
 
 A field that doesn't validate shows the problem under it and isn't saved until fixed.
 
-**General** tab: launch at login, the menu bar icon (always, or only when a vault needs
+**General** page: launch at login, the menu bar icon (always, or only when a vault needs
 attention; optional count of uncommitted files), the log file, the config file with
 **Export…** / **Import…**, and About, where **Welcome Guide…** reopens the welcome window.
 

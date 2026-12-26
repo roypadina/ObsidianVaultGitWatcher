@@ -1,4 +1,4 @@
-// Settings window: toolbar tabs (General, Vaults) in an AppKit window, SwiftUI inside.
+// Settings window: a sidebar of pages (General, Vaults; PadinaDesignSystem) in an AppKit window, SwiftUI inside.
 // Every control edits `store.config` directly; ConfigStore saves config.json and the app
 // re-applies it live (AppDelegate.applyConfig). Text that needs checking is held as a
 // draft and only written once valid, with the problem shown under the field.
@@ -7,10 +7,6 @@ import AppKit
 import PadinaDesignSystem
 import SwiftUI
 import UniformTypeIdentifiers
-
-// One size per pane (SET-8): General is a form, Vaults needs the width for its split view.
-@MainActor private var generalSize: CGSize { CGSize(width: 800, height: UsageData.endpoint().isEmpty ? 780 : 880) }  // +Usage Data section
-private let vaultsSize = CGSize(width: 800, height: 600)
 
 /// Real windows from a menu-bar-only app (MBX-15): Dock icon and menu bar while one is open, back to
 /// `.accessory` when the last one closes. The reminder's NSAlert can't become main, so it doesn't count.
@@ -59,122 +55,128 @@ final class AccessoryWindows: NSObject, NSWindowDelegate {
     }
 }
 
-extension View {
-    /// The shared type and accent only: the controls and colours stay the system's.
-    func settingsLook() -> some View { fontDesign(.rounded).tint(Theme.controls) }
-}
-
 @MainActor
 enum SettingsWindow {
     private static var window: NSWindow?
 
     static func show(vaultsTab: Bool = false, userAction: Bool = true) {
         if userAction && window?.isVisible != true { UsageData.count("settingsOpened") }  // not the first-run open, not a raise
-        let w = window ?? make()
+        if vaultsTab { UserDefaults.standard.set("Vaults", forKey: SettingsRoot.pageKey) }  // an open window follows it
+        let w = window ?? PDSettingsWindow.make(SettingsRoot(), width: 940, autosave: "SettingsWindow")  // 940: list beside editor
         window = w
-        if vaultsTab { (w.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 1 }
         AccessoryWindows.shared.show(w, userAction: userAction)
     }
+}
 
-    private static func make() -> NSWindow {
-        let tabs = NSTabViewController()
-        tabs.tabStyle = .toolbar
-        for (label, symbol, view, size) in [("General", "gearshape", AnyView(GeneralPane()), generalSize),
-                                            ("Vaults", "folder", AnyView(VaultsPane()), vaultsSize)] {
-            let host = NSHostingController(rootView: view.settingsLook().environmentObject(store))
-            host.sizingOptions = [] // fixed pane size; the tab view controller sizes the window from it
-            host.preferredContentSize = size
-            host.title = label // becomes the window title
-            let item = NSTabViewItem(viewController: host)
-            item.label = label
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-            tabs.addTabViewItem(item)
-        }
-        tabs.selectedTabViewItemIndex = 1
-        let w = NSWindow(contentViewController: tabs)
-        w.styleMask = [.titled, .closable, .miniaturizable]
-        w.toolbarStyle = .preference
-        w.isReleasedWhenClosed = false
-        w.standardWindowButton(.miniaturizeButton)?.isEnabled = false // the window can't resize: dim, don't hide
-        w.standardWindowButton(.zoomButton)?.isEnabled = false
-        w.center()
-        return w
+/// The pages; the open one is remembered.
+struct SettingsRoot: View {
+    static let pageKey = "settingsTab"
+    @AppStorage(pageKey) private var page = "Vaults"
+
+    var body: some View { SettingsPages(page: $page) }
+}
+
+struct SettingsPages: View {
+    @Binding var page: String
+    @StateObject private var drafts = SettingsDrafts()
+
+    var body: some View {
+        PDSettings([
+            PDSettingsPage("General", symbol: "gearshape") { GeneralPane() },
+            PDSettingsPage("Vaults", symbol: "folder") { VaultsPane() },
+        ], selection: $page)
+        .environmentObject(store)
+        .environmentObject(drafts)
+        .fontDesign(.rounded)
+        .environment(\.pdTheme, Theme.look)
     }
+}
+
+/// What is typed but not saved (it isn't valid), and the Export / Import result. A page is built anew each time it opens,
+/// so this lives with the window.
+@MainActor
+final class SettingsDrafts: ObservableObject {
+    @Published var text: [String: String] = [:]
+    @Published var ignore: [String: [String]] = [:]
+    @Published var note: (text: String, isError: Bool)?
 }
 
 // MARK: - General
 
 struct GeneralPane: View {
     @EnvironmentObject var store: ConfigStore
-    @SwiftUI.State private var note: (text: String, isError: Bool)?
+    @EnvironmentObject var drafts: SettingsDrafts
     @SwiftUI.State private var usageData = UsageData.enabled
 
     var body: some View {
-        Form {
+        PDPane {
             if let error = store.loadError {
-                Section { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
+                PDGroup { PDBlock { PDProblem(error) } }
             }
-            Section("Startup") { LaunchAtLoginToggle() }
-            Section("Menu bar") {
-                Picker("Show the icon", selection: $store.config.menuBarIcon) {
+            PDGroup("Startup") { LaunchAtLoginToggle() }
+            PDGroup("Menu bar") {
+                PDPicker("Show the icon", selection: $store.config.menuBarIcon) {
                     Text("Always").tag(IconMode.always)
                     Text("Only when a vault needs attention").tag(IconMode.whenNeeded)
                 }
-                Toggle("Show the number of uncommitted files", isOn: $store.config.showFileCount)
+                PDToggle("Show the number of uncommitted files", isOn: $store.config.showFileCount)
                 if store.config.menuBarIcon == .whenNeeded {
-                    Caption("While the icon is hidden, open the app again (from Finder or Spotlight) to get back to Settings.")
+                    LineNote("While the icon is hidden, open the app again (from Finder or Spotlight) to get back to Settings.")
                 }
             }
-            Section("Log") {
-                LabeledContent("Log file") { PathText(path: store.config.logFile) }
-                HStack {
-                    Spacer()
-                    Button("Change…", action: chooseLog)
-                    Button("Show in Finder") { reveal(expand(store.config.logFile)) }
-                    Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: expand(store.config.logFile))) }
+            PDGroup("Log") {
+                PDLine("Log file") { PathText(path: store.config.logFile) }
+                buttonRow {
+                    Button("Change…", action: chooseLog).pdButton(small: true, tip: "Write the log to another file")
+                    Button("Show in Finder") { reveal(expand(store.config.logFile)) }.pdButton(small: true, tip: "Show the log file in Finder")
+                    Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: expand(store.config.logFile))) }.pdButton(small: true, tip: "Open the log file")
                 }
             }
-            Section("Configuration") {
-                LabeledContent("Config file") { PathText(path: store.path) }
-                HStack {
-                    Spacer()
-                    Button("Show in Finder") { reveal(store.path) }
-                    Button("Export…", action: exportConfig)
-                    Button("Import…", action: importConfig)
+            PDGroup("Configuration") {
+                PDLine("Config file") { PathText(path: store.path) }
+                buttonRow {
+                    Button("Show in Finder") { reveal(store.path) }.pdButton(small: true, tip: "Show config.json in Finder")
+                    Button("Export…", action: exportConfig).pdButton(small: true, tip: "Save a copy of your settings")
+                    Button("Import…", action: importConfig).pdButton(small: true, tip: "Replace your settings with a saved copy")
                 }
-                if let note { Text(note.text).font(.caption).foregroundStyle(note.isError ? .red : .secondary) }
+                if let note = drafts.note { PDBlock { if note.isError { PDProblem(note.text) } else { PDDone(note.text) } } }
             }
             if !UsageData.endpoint().isEmpty {  // builds without a relay send nothing, so no switch either
-                Section("Usage Data") {
-                    Toggle("Share anonymous usage data", isOn: $usageData)
+                PDGroup("Usage Data") {
+                    PDToggle("Share anonymous usage data", isOn: $usageData)
                         .onChange(of: usageData) { UsageData.enabled = usageData }
-                    Caption("Once a day: app version, macOS version, how the app was installed, its update settings, which features are on, counts such as reminders shown, launches and Settings opened, and which of my other apps are installed, with a random ID that isn't tied to you or your Mac. Never vault names, paths or remote URLs. Turning this off deletes the ID.")
+                    LineNote("Once a day: app version, macOS version, how the app was installed, its update settings, which features are on, counts such as reminders shown, launches and Settings opened, and which of my other apps are installed, with a random ID that isn't tied to you or your Mac. Never vault names, paths or remote URLs. Turning this off deletes the ID.")
                 }
             }
-            Section("About") {
-                HStack(spacing: 12) {
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .frame(width: 56, height: 56)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading) {
-                        Text(appName).font(.headline)
-                        Text("Version " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"))
-                            .foregroundStyle(.secondary)
-                        Button("Check for Updates…") { Updates.check() }
+            PDGroup("About") {
+                PDBlock {
+                    HStack(spacing: 12) {
+                        Image(nsImage: NSApp.applicationIconImage)
+                            .resizable()
+                            .frame(width: 56, height: 56)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(appName).font(PDType.title)
+                            Text("Version " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"))
+                                .foregroundStyle(Theme.look.secondaryInk)
+                        }
+                        Spacer()
+                        Button("Check for Updates…") { Updates.check() }.pdButton(small: true, tip: "Look for a new version now")
                     }
                 }
-                HStack {
-                    Button("About \(appName)…") { AboutWindow.show() }
-                    Button("Welcome Guide…") { WelcomeWindow.show() }
-                    Button("Support on Ko-fi ☕") { NSWorkspace.shared.open(koFiURL) }
-                        .buttonStyle(.borderedProminent)
+                buttonRow {
+                    Button("About \(appName)…") { AboutWindow.show() }.pdButton(small: true, tip: "Version, links and license")
+                    Button("Welcome Guide…") { WelcomeWindow.show() }.pdButton(small: true, tip: "Show the first-launch window again")
+                    Button("Support on Ko-fi ☕") { NSWorkspace.shared.open(koFiURL) }.pdButton(.filled, small: true, tip: "Open Ko-fi in the browser")
                 }
             }
         }
-        .formStyle(.grouped)
         .onAppear { usageData = UsageData.enabled }
-        .frame(width: generalSize.width, height: generalSize.height)
+    }
+
+    private func buttonRow(@ViewBuilder _ buttons: () -> some View) -> some View {
+        let row = HStack(spacing: PDSpace.gap) { Spacer(minLength: 0); buttons() }
+        return PDBlock { row }
     }
 
     func chooseLog() {
@@ -194,9 +196,9 @@ struct GeneralPane: View {
         guard panel.runModal() == .OK, let url = panel.url, let data = store.exportData() else { return }
         do {
             try data.write(to: url, options: .atomic)
-            note = ("Exported \(store.config.vaults.count) vault(s) to \(abbreviate(url.path)).", false)
+            drafts.note = ("Exported \(store.config.vaults.count) vault(s) to \(abbreviate(url.path)).", false)
         } catch {
-            note = ("Export failed: \(error.localizedDescription)", true)
+            drafts.note = ("Export failed: \(error.localizedDescription)", true)
         }
     }
 
@@ -215,28 +217,26 @@ struct GeneralPane: View {
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             store.importConfig(c)
-            note = ("Imported \(c.vaults.count) vault(s) from \(url.lastPathComponent).", false)
+            drafts.note = ("Imported \(c.vaults.count) vault(s) from \(url.lastPathComponent).", false)
         } catch {
-            note = ("Can't import \(url.lastPathComponent): \(error)", true)
+            drafts.note = ("Can't import \(url.lastPathComponent): \(error)", true)
         }
     }
 }
 
 /// Settings > General and the welcome window: the LaunchAgent switch (not SMAppService: KeepAlive restarts after a crash).
-/// A Group, so each caller lays the toggle and its help out in its own container.
+/// The switch and its help, for a `PDGroup`.
 struct LaunchAtLoginToggle: View {
     @SwiftUI.State private var launchAtLogin = false
 
     var body: some View {
-        Group {
-            Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: {
-                LaunchAgent.setEnabled($0)
-                launchAtLogin = LaunchAgent.isEnabled
-            }))
-            // Process.waitUntilExit spins the run loop: never call it while SwiftUI is updating
-            .task { launchAtLogin = await Task.detached { LaunchAgent.isEnabled }.value }
-            Caption("Starts the app when you log in and restarts it if it crashes. Quit stops it until the next login.")
-        }
+        PDToggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: {
+            LaunchAgent.setEnabled($0)
+            launchAtLogin = LaunchAgent.isEnabled
+        }))
+        // Process.waitUntilExit spins the run loop: never call it while SwiftUI is updating
+        .task { launchAtLogin = await Task.detached { LaunchAgent.isEnabled }.value }
+        LineNote("Starts the app when you log in and restarts it if it crashes. Quit stops it until the next login.")
     }
 }
 
@@ -301,15 +301,11 @@ struct VaultsPane: View {
     var body: some View {
         VStack(spacing: 0) {
             if let error = store.loadError {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                Divider()
+                PDProblem(error).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 8)
             }
             panes
         }
-        .frame(width: vaultsSize.width, height: vaultsSize.height)
+        .font(PDType.font(13)).foregroundStyle(Theme.look.ink).tint(Theme.look.accent)
         .onAppear { if selected == nil { store.selection = store.config.vaults.first?.id } }
         .alert("Remove “\(removing?.displayName ?? "")”?",
                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
@@ -326,37 +322,28 @@ struct VaultsPane: View {
         }
     }
 
+    /// The list of vaults, and the settings of the chosen one.
     var panes: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 List(selection: $store.selection) {
                     ForEach(store.config.vaults) { v in
-                        VaultRow(vault: v, status: store.statuses[v.id], enabled: binding(v.id).enabled).tag(v.id)
+                        VaultRow(vault: v, status: store.statuses[v.id], enabled: binding(v.id).enabled)
+                            .pdItem(selected: v.id == store.selection, rowHeight: 50).tag(v.id)
                     }
                     .onMove { store.config.vaults.move(fromOffsets: $0, toOffset: $1) }
                 }
-                .listStyle(.inset)
+                .listStyle(.plain).scrollContentBackground(.hidden).padding(.top, 5)
                 .onDeleteCommand { removing = selected }
                 .contextMenu(forSelectionType: UUID.self) { ids in
                     if let id = ids.first, let v = store.vaultConfig(id) { contextMenu(v) }
                 }
-                Divider()
-                HStack(spacing: 2) {
-                    Button(action: add) { Image(systemName: "plus").frame(width: 22, height: 18) }
-                        .help("Add a vault")
-                        .accessibilityLabel("Add vault")
-                    Button { removing = selected } label: { Image(systemName: "minus").frame(width: 22, height: 18) }
-                        .disabled(selected == nil)
-                        .help("Remove the selected vault")
-                        .accessibilityLabel("Remove vault")
-                    Spacer()
-                }
-                .buttonStyle(.borderless)
-                .padding(6)
+                PDAddRemove(addTip: "Add a vault", removeTip: "Remove the selected vault", add: add,
+                            remove: selected == nil ? nil : { removing = selected })
             }
-            .frame(width: 260)
-            Divider()
-            detail
+            .background(Theme.look.soft).clipShape(RoundedRectangle(cornerRadius: PDRadius.inner, style: .continuous))
+            .frame(width: 220).padding(.leading, 20).padding(.top, 4).padding(.bottom, 18)
+            detail.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -367,14 +354,15 @@ struct VaultsPane: View {
             VaultDetail(vault: binding(v.id), status: store.statuses[v.id], changeFolder: { changeFolder(v.id) })
                 .id("\(v.id)-\(store.generation)") // fresh drafts per vault and after an outside reload
         } else {
-            ContentUnavailableView {
-                Label(store.config.vaults.isEmpty ? "No vaults yet" : "No vault selected", systemImage: "folder.badge.plus")
-            } description: {
-                Text("Add an Obsidian vault, or any git repository with a remote, to get a reminder when it has changes that aren't committed and pushed.")
-            } actions: {
-                Button("Add Vault…", action: add)
+            PDPane {
+                PDGroup {
+                    PDNothing((store.config.vaults.isEmpty ? "No vaults yet" : "No vault selected")
+                              + "\nAdd an Obsidian vault, or any git repository with a remote, to get a reminder when it has changes that aren't committed and pushed.",
+                              symbol: "folder.badge.plus") {
+                        Button("Add Vault…", action: add).pdButton(.filled, tip: "Choose a vault folder")
+                    }
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -420,7 +408,6 @@ struct VaultsPane: View {
 }
 
 struct VaultRow: View {
-    @Environment(\.backgroundProminence) private var prominence // .increased: the row is selected, on the accent color
     let vault: VaultConfig
     let status: Status?
     @Binding var enabled: Bool
@@ -430,18 +417,19 @@ struct VaultRow: View {
             Toggle("Watch \(vault.displayName)", isOn: $enabled)
                 .toggleStyle(.checkbox)
                 .labelsHidden()
+                .tint(Theme.controls)
             VStack(alignment: .leading, spacing: 2) {
                 Text(vault.displayName)
-                    .foregroundStyle(enabled ? .primary : .secondary)
+                    .foregroundStyle(enabled ? Theme.look.ink : Theme.look.secondaryInk)
                 Text(status.map(statusText) ?? "Checking…")
-                    .font(.caption)
-                    .foregroundStyle(status?.state == "error" && prominence != .increased ? .red : .secondary)
+                    .font(PDType.font(11))
+                    .foregroundStyle(status?.state == "error" ? Theme.look.tone(.fix).ink : Theme.look.secondaryInk)
+                    .lineLimit(2)
             }
             .lineLimit(1)
             Spacer(minLength: 0)
             StatusIcon(state: status?.state)
         }
-        .padding(.vertical, 3)
     }
 }
 
@@ -464,6 +452,7 @@ struct StatusIcon: View {
 }
 
 struct VaultDetail: View {
+    @EnvironmentObject var store: ConfigStore
     @Binding var vault: VaultConfig
     let status: Status?
     let changeFolder: () -> Void
@@ -472,80 +461,89 @@ struct VaultDetail: View {
     var folderName: String { (expand(vault.path) as NSString).lastPathComponent }
 
     var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 10) {
-                    StatusIcon(state: status?.state).font(.title2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(vault.displayName).font(.headline)
-                        Text(status.map(statusText) ?? "Checking…")
-                            .foregroundStyle(status?.state == "error" ? .red : .secondary)
+        let owner = "\(vault.id)-\(store.generation)"
+        PDPane {
+            PDGroup {
+                PDBlock {
+                    HStack(spacing: 10) {
+                        StatusIcon(state: status?.state).font(.title2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(vault.displayName).font(PDType.title)
+                            Text(status.map(statusText) ?? "Checking…")
+                                .foregroundStyle(status?.state == "error" ? Theme.look.tone(.fix).ink : Theme.look.secondaryInk)
+                        }
+                        Spacer()
+                        Toggle("Watch this vault", isOn: $vault.enabled)
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .labelsHidden()
+                            .help(vault.enabled ? "Watching this vault" : "Not watching this vault")
                     }
-                    Spacer()
-                    Toggle("Watch this vault", isOn: $vault.enabled)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .help(vault.enabled ? "Watching this vault" : "Not watching this vault")
                 }
             }
-            Section("Vault") {
-                TextField("Name", text: $vault.name, prompt: Text(folderName))
-                LabeledContent("Folder") {
-                    HStack {
+            PDGroup("Vault") {
+                PDField("Name", text: $vault.name, prompt: folderName)
+                PDLine("Folder") {
+                    HStack(spacing: PDSpace.gap) {
                         PathText(path: vault.path)
-                        Button("Show in Finder") { reveal(expand(vault.path)) }
-                        Button("Change…", action: changeFolder)
+                        Button("Show in Finder") { reveal(expand(vault.path)) }.pdButton(small: true, tip: "Show the vault folder in Finder")
+                        Button("Change…", action: changeFolder).pdButton(small: true, tip: "Watch another folder instead")
                     }
                 }
-                TextField("Obsidian vault name", text: $vault.obsidianVault, prompt: Text(folderName))
-                Caption("Used by Open in Obsidian. Leave it empty to open the folder with the Obsidian app.")
+                PDField("Obsidian vault name", text: $vault.obsidianVault, prompt: folderName)
+                LineNote("Used by Open in Obsidian. Leave it empty to open the folder with the Obsidian app.")
             }
-            Section("Reminders") {
-                LabeledContent("Remind after") {
-                    HStack {
+            PDGroup("Reminders") {
+                PDLine("Remind after") {
+                    HStack(spacing: 6) {
                         TextField("Quiet minutes", value: quietMinutes, format: .number)
                             .labelsHidden()
                             .multilineTextAlignment(.trailing)
-                            .frame(width: 60)
+                            .pdField(width: 52)
                         Stepper("Quiet minutes", value: quietMinutes, in: 1...1440, step: 5).labelsHidden()
                         Text("minutes without changes")
                     }
                 }
-                DatePicker("Daily reminder at", selection: reminderTime, displayedComponents: .hourAndMinute)
-                LabeledContent("On") { DayPicker(days: $vault.reminderDays) }
-                Caption("A dismissed reminder comes back at this time. On other days, reminders wait for the next reminder day.")
-                Picker("Remind with", selection: $vault.notify) {
+                PDLine("Daily reminder at") {
+                    DatePicker("Daily reminder at", selection: reminderTime, displayedComponents: .hourAndMinute).labelsHidden()
+                }
+                PDLine("On") { DayPicker(days: $vault.reminderDays) }
+                LineNote("A dismissed reminder comes back at this time. On other days, reminders wait for the next reminder day.")
+                PDPicker("Remind with", selection: $vault.notify) {
                     Text("A dialog").tag(NotifyStyle.dialog)
                     Text("A notification banner").tag(NotifyStyle.banner)
                 }
-                CheckedField(title: "Snooze options (hours)", prompt: "1, 3", value: snoozeText) {
+                CheckedField(title: "Snooze options (hours)", prompt: "1, 3", owner: owner, value: snoozeText) {
                     parseHours($0) == nil ? "Enter hours separated by commas, for example 1, 3 or 0.5" : nil
                 }
-                Caption("Offered in the reminder dialog and the menu, followed by “\(untilLabel(vault))”.")
+                LineNote("Offered in the reminder dialog and the menu, followed by “\(untilLabel(vault))”.")
             }
-            Section("Commit") {
-                CheckedField(title: "Message", prompt: "Vault update {date}", value: $vault.commitMessage) {
+            PDGroup("Commit") {
+                CheckedField(title: "Message", prompt: "Vault update {date}", owner: owner, value: $vault.commitMessage) {
                     $0.trimmingCharacters(in: .whitespaces).isEmpty ? "Enter a message" : nil
                 }
-                Caption("Used when you leave the commit message empty. Tokens: {date} {time} {files} {vault}. "
+                LineNote("Used when you leave the commit message empty. Tokens: {date} {time} {files} {vault}. "
                     + "Right now: “\(expandTemplate(vault.commitMessage, Vault(path: expand(vault.path), statePath: "", cfg: vault), files: status?.files ?? 0))”")
-                Picker("Stage", selection: $vault.stage) {
-                    Text("All changes, including new files (git add -A)").tag(StageMode.all)
-                    Text("Only files git already tracks (git add -u)").tag(StageMode.tracked)
+                PDLine("Stage") {
+                    Picker("Stage", selection: $vault.stage) {
+                        Text("All changes, including new files (git add -A)").tag(StageMode.all)
+                        Text("Only files git already tracks (git add -u)").tag(StageMode.tracked)
+                    }
+                    .pickerStyle(.radioGroup)
+                    .labelsHidden()
+                    .tint(Theme.controls)
                 }
-                .pickerStyle(.radioGroup)
-                IgnoreEditor(entries: $vault.ignore)
+                IgnoreEditor(entries: $vault.ignore, owner: owner)
             }
-            Section("Push") {
-                Toggle("Push after committing", isOn: $vault.push)
-                CheckedField(title: "Remote", prompt: "upstream", value: $vault.remote, check: remoteProblem)
+            PDGroup("Push") {
+                PDToggle("Push after committing", isOn: $vault.push)
+                CheckedField(title: "Remote", prompt: "upstream", owner: owner, value: $vault.remote, check: remoteProblem)
                     .disabled(!vault.push)
-                CheckedField(title: "Branch", prompt: "upstream", value: $vault.branch, check: refNameProblem)
+                CheckedField(title: "Branch", prompt: "upstream", owner: owner, value: $vault.branch, check: refNameProblem)
                     .disabled(!vault.push)
-                Caption("Leave both empty to push to the current branch's upstream.")
+                LineNote("Leave both empty to push to the current branch's upstream.")
             }
         }
-        .formStyle(.grouped)
         .task { // off the main thread: Process.waitUntilExit spins the run loop
             let path = expand(vault.path)
             remotes = await Task.detached { (try? git(Vault(path: path, statePath: ""), ["remote"]))?.split(separator: "\n").map(String.init) }.value
@@ -599,91 +597,94 @@ struct DayPicker: View {
                 if on { button.buttonStyle(.borderedProminent) } else { button.buttonStyle(.bordered) }
             }
         }
+        .controlSize(.small)
+        .tint(Theme.controls) // the system's filled button keeps white words in dark mode
     }
 }
 
-/// A text field whose value is only saved while `check` finds nothing wrong.
+/// A text field whose value is only saved while `check` finds nothing wrong. `owner`: whose draft it is.
 struct CheckedField: View {
     let title: String
     let prompt: String
+    let owner: String
     @Binding var value: String
     let check: (String) -> String?
-    @SwiftUI.State private var draft: String?
+    @EnvironmentObject private var drafts: SettingsDrafts
 
     var body: some View {
-        let text = draft ?? value
-        LabeledContent(title) {
-            VStack(alignment: .trailing, spacing: 4) {
-                TextField(title, text: Binding(get: { text }, set: { new in
-                    draft = new
-                    if check(new) == nil { value = new }
-                }), prompt: Text(prompt))
-                .labelsHidden()
-                if let error = check(text) {
-                    Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.trailing)
-                }
-            }
-        }
+        let key = "\(owner)/\(title)"
+        PDField(title, text: Binding(get: { drafts.text[key] ?? value }, set: { new in
+            drafts.text[key] = new
+            if check(new) == nil { value = new }
+        }), prompt: prompt, problem: check(drafts.text[key] ?? value) ?? "")
+        .onDisappear { if let d = drafts.text[key], check(d) == nil { drafts.text[key] = nil } } // saved: show the saved form next time
     }
 }
 
 struct IgnoreEditor: View {
     @Binding var entries: [String]
-    @SwiftUI.State private var drafts: [String]?
+    let owner: String
+    @EnvironmentObject private var drafts: SettingsDrafts
 
     var body: some View {
-        let rows = drafts ?? entries
-        LabeledContent("Ignored paths") {
+        let rows = drafts.ignore[owner] ?? entries
+        PDLine("Ignored paths") {
             VStack(alignment: .trailing, spacing: 6) {
                 ForEach(rows.indices, id: \.self) { i in
                     HStack {
-                        TextField("Ignored path \(i + 1)", text: Binding(get: { (drafts ?? entries).indices.contains(i) ? (drafts ?? entries)[i] : "" },
+                        TextField("Ignored path \(i + 1)", text: Binding(get: { current.indices.contains(i) ? current[i] : "" },
                                                                         set: { update(i, $0) }),
-                                  prompt: Text("folder or *.glob"))
+                                  prompt: Theme.look.example("folder or *.glob"))
                         .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 260)
+                        .pdField(width: 240)
                         Button { remove(i) } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless)
                             .help("Remove this path")
                             .accessibilityLabel("Remove ignored path \(rows[i])")
                     }
-                    if let e = ignoreProblem(rows[i]) { Text(e).font(.caption).foregroundStyle(.red) }
+                    if let e = ignoreProblem(rows[i]) { PDProblem(e) }
                 }
-                Button { drafts = rows + [""] } label: { Label("Add Path", systemImage: "plus") }
-                    .buttonStyle(.borderless)
+                Button { drafts.ignore[owner] = rows + [""] } label: { Label("Add Path", systemImage: "plus") }
+                    .pdButton(small: true, tip: "One more folder or pattern to ignore")
             }
         }
-        Caption("Relative to the vault folder; * and ** wildcards work. Changes under these paths never trigger a reminder and are never committed.")
+        .onDisappear { // nothing unsaved (no empty or wrong row): show the saved list next time
+            if let d = drafts.ignore[owner], d.allSatisfy({ !$0.isEmpty && ignoreProblem($0) == nil }) { drafts.ignore[owner] = nil }
+        }
+        LineNote("Relative to the vault folder; * and ** wildcards work. Changes under these paths never trigger a reminder and are never committed.")
     }
 
+    private var current: [String] { drafts.ignore[owner] ?? entries }
+
     func update(_ i: Int, _ s: String) {
-        var d = drafts ?? entries
+        var d = current
         guard d.indices.contains(i) else { return }
         d[i] = s
         commit(d)
     }
 
     func remove(_ i: Int) {
-        var d = drafts ?? entries
+        var d = current
         guard d.indices.contains(i) else { return }
         d.remove(at: i)
         commit(d)
     }
 
     func commit(_ d: [String]) {
-        drafts = d
+        drafts.ignore[owner] = d
         if d.allSatisfy({ ignoreProblem($0) == nil }) { entries = d.filter { !$0.isEmpty } }
     }
 }
 
 // MARK: - small pieces
 
-struct Caption: View {
+/// A few words under the setting above, all of them (a group's own caption folds after two lines).
+struct LineNote: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.caption).foregroundStyle(Color(nsColor: .secondaryLabelColor)).fixedSize(horizontal: false, vertical: true)
+        Text(verbatim: text).font(PDType.font(11.5)).foregroundStyle(Theme.look.secondaryInk).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 8)
     }
 }
 
@@ -711,8 +712,9 @@ func snapshotSettings(to dir: String) {
     if let icon = Bundle.main.image(forResource: "AppIcon") { app.applicationIconImage = icon } // not loaded without a Dock presence
     store.statuses = Dictionary(store.vaults.map { ($0.cfg.id, currentStatus($0)) }, uniquingKeysWith: { a, _ in a })
     store.selection = store.config.vaults.first?.id
+    let window = CGSize(width: 940, height: 660)
     var shots: [(name: String, view: AnyView, size: CGSize?)] = [
-        ("general", AnyView(GeneralPane().settingsLook()), MainActor.assumeIsolated { generalSize }), ("vaults", AnyView(VaultsPane().settingsLook()), vaultsSize),
+        ("general", AnyView(SettingsPages(page: .constant("General"))), window), ("vaults", AnyView(SettingsPages(page: .constant("Vaults"))), window),
         ("about", AnyView(AboutView()), nil), ("welcome", AnyView(WelcomeView(onOpenSettings: {}, onDone: {})), nil),
     ]
     shots += MainActor.assumeIsolated { lookShots() }
