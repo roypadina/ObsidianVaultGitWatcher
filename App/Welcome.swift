@@ -1,6 +1,7 @@
 // First-launch welcome (MBX-18): why the app exists, how to use it, how to get back in without the
 // icon (MBX-8) and the login switch (MBX-17). Shown once from AppDelegate, again from Settings > General.
 import AppKit
+import PadinaDesignSystem
 import SwiftUI
 
 @MainActor
@@ -11,7 +12,7 @@ enum WelcomeWindow {
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: WelcomeView(
                 onOpenSettings: { window?.close(); SettingsWindow.show(vaultsTab: true) },
-                onDone: { window?.close() })))
+                onDone: { window?.close() }).environment(\.pdFloats, .system)))
             w.title = "Welcome"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
@@ -38,11 +39,11 @@ struct WelcomeView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Welcome to \(appName)").font(.title2.bold())
                     Text("Notes you edit in Obsidian can sit uncommitted and unpushed for days. This app reminds you to commit and push once you stop editing a vault.")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(Theme.look.secondaryInk).fixedSize(horizontal: false, vertical: true)
                 }
             }
             row("menubar.rectangle", "\(appName) lives in the menu bar.",
-                "Click the icon to commit and push, snooze a reminder or open Settings. Each vault has its own submenu.")
+                "Click the icon to see every vault, commit and push, or snooze a reminder. Right-click it for the menu.")
             row("bell.badge", "It reminds you when you stop editing.",
                 "After an hour with no edits, a reminder lists the changed files: Commit, Snooze or Skip. You can change the wait and the reminder time for each vault.")
             row("arrow.triangle.branch", "Add vaults that use git.",
@@ -52,40 +53,42 @@ struct WelcomeView: View {
             VStack(alignment: .leading, spacing: 4) { LaunchAtLoginToggle() }
             SupportBox()
             HStack {
-                Button("Open Settings", action: onOpenSettings)
+                Button("Open Settings", action: onOpenSettings).pdButton(tip: "Add a vault in Settings › Vaults")
                 Spacer()
-                Button("Done", action: onDone).keyboardShortcut(.defaultAction)
+                Button("Done", action: onDone).keyboardShortcut(.defaultAction).pdButton(.filled, tip: "Close this window (↩)")
             }
         }
         .padding(24)
         .frame(width: 440)
+        .background(Theme.look.window)
+        .sharedLook()
     }
 
     private func row(_ symbol: String, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol).font(.title2).foregroundStyle(.tint).frame(width: 28).accessibilityHidden(true)
+            Image(systemName: symbol).font(.title2).foregroundStyle(Theme.look.accent).frame(width: 28).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)
-                Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(detail).foregroundStyle(Theme.look.secondaryInk).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 }
 
-/// Quiet Ko-fi box (house style H1): the app's own next step stays the primary button, so this one is `.bordered`.
+/// Quiet Ko-fi box (house style H1): the app's own next step stays the primary button, so this one is quiet.
 struct SupportBox: View {
     var body: some View {
-        GroupBox {
+        Group {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Free and open source").font(.headline)
                     Text("If \(appName) saves you time, a coffee on Ko-fi keeps the next one coming.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(.callout).foregroundStyle(Theme.look.secondaryInk).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Link("Support on Ko-fi ☕", destination: koFiURL).buttonStyle(.bordered)
+                Link("Support on Ko-fi ☕", destination: koFiURL).pdButton(tip: "Open Ko-fi in the browser")
             }
-            .padding(4)
+            .padding(12).pdCard()
         }
     }
 }

@@ -6,9 +6,7 @@ import Sparkle
     static let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: presenter, userDriverDelegate: presenter)
     static func check() { controller.checkForUpdates(nil) }
     /// Version of an update Sparkle found that is not installed yet; nil when none is known.
-    private(set) static var availableVersion: String? {
-        didSet { (NSApp.delegate as? AppDelegate)?.refreshDisplay() }  // the status menu is prebuilt: rebuild it with the new title
-    }
+    private(set) static var availableVersion: String?
     /// Title for the status-item menu: offers a found update, else a manual check.
     static var menuTitle: String { availableVersion.map { "Install Update \($0)…" } ?? "Check for Updates…" }
     private static let presenter = Presenter()

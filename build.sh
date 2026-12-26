@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds ObsidianVaultGitWatcher.app: swiftc the App/ sources into one binary, wire in
-# the icons + Info.plist, ad-hoc sign. No Xcode project. One third-party dep: Sparkle (in-app
-# updates), the official release tarball, pinned by SHA-256 and cached in build/.
+# the icons + Info.plist, ad-hoc sign. No Xcode project. Two deps, both cached in build/: Sparkle (in-app
+# updates), the official release tarball pinned by SHA-256, and PadinaDesignSystem (the look), pinned by commit.
 #   ./build.sh        -> build/ObsidianVaultGitWatcher.app  (local dev/testing)
 #   ./build.sh dist   -> also dist/ObsidianVaultGitWatcher.zip (release asset: stripped,
 #                        no build paths in the binary)
@@ -25,12 +25,25 @@ if [ ! -d "$SPARKLE/Sparkle.framework" ]; then
   rm -f "$SPARKLE.tar.xz"
 fi
 
+# The shared look, a Swift package: the release's sources at one commit, compiled into the app.
+PDS_VERSION=0.1.5
+PDS_COMMIT=a9cf3997e8dda9ef9b8baeb55e3a8e4b674fd5e6
+PDS=build/PadinaDesignSystem-$PDS_VERSION
+[ -d "$PDS" ] || git clone -q --depth 1 --branch "$PDS_VERSION" https://github.com/roypadina/PadinaDesignSystem "$PDS"
+[ "$(git -C "$PDS" rev-parse HEAD)" = "$PDS_COMMIT" ] || { echo "$PDS is not commit $PDS_COMMIT" >&2; exit 1; }
+
 # macOS 14 is the oldest the Settings window (SwiftUI) supports; matches Info.plist
-# Universal: one swiftc per arch, merged with lipo.
-for ARCH in arm64 x86_64; do
-  swiftc -O -target "$ARCH-apple-macos14" -file-prefix-map "$PWD=." -F "$SPARKLE" -framework Sparkle \
-    -Xlinker -rpath -Xlinker @executable_path/../Frameworks App/*.swift -o "build/$APP_NAME-$ARCH"
-done
+# Universal: one swiftc per arch, side by side, merged with lipo.
+compile() {
+  "$PDS/Scripts/build-module.sh" "build/pds-$1" "$1-apple-macos14" >/dev/null
+  swiftc -O -target "$1-apple-macos14" -file-prefix-map "$PWD=." -F "$SPARKLE" -framework Sparkle \
+    -I "build/pds-$1" -L "build/pds-$1" -lPadinaDesignSystem \
+    -Xlinker -rpath -Xlinker @executable_path/../Frameworks App/*.swift -o "build/$APP_NAME-$1"
+}
+compile arm64 & ARM=$!
+compile x86_64 & INTEL=$!
+wait $ARM
+wait $INTEL
 lipo -create "build/$APP_NAME-arm64" "build/$APP_NAME-x86_64" -output "$APP/Contents/MacOS/$APP_NAME"
 rm -f "build/$APP_NAME-arm64" "build/$APP_NAME-x86_64"
 cp Info.plist "$APP/Contents/Info.plist"

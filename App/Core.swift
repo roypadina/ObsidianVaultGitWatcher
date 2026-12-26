@@ -246,16 +246,62 @@ struct Status {
     var due: String?
     var unpushed = 0
     var error: String?
+    /// It should push, but there is nothing to compare with: no upstream, or a remote branch git doesn't know yet.
+    var noRemoteBranch = false
+    var lastCommit: Date?
+    var lastPush: Date? // the last push from this Mac; nil when git has no record of one
+    var checked = Date() // when git was asked
+}
+
+/// A commit or push that failed, until it works or git says the changes are gone.
+struct VaultFailure {
+    var ofCommit: Bool // else the push
+    var plain: String
+    var details: String // git's own words
+    var at = Date()
+
+    func isOver(_ s: Status) -> Bool { s.checked > at && s.state != "error" && (ofCommit ? s.files == 0 : s.unpushed == 0) }
+}
+
+/// Git's error in plain words, with what to do; its own last line when it is none of these.
+func plainGitError(_ raw: String) -> String {
+    let t = raw.lowercased()
+    func has(_ words: String...) -> Bool { words.contains { t.contains($0) } }
+    if has("git not found") { return raw }
+    if has("could not resolve host", "timed out", "network is unreachable", "couldn't connect", "failed to connect", "connection refused", "network is down", "no route to host") {
+        return "The remote can't be reached. Check the network, then push again."
+    }
+    if has("fetch first", "non-fast-forward", "[rejected]") { return "The remote has commits this Mac doesn't have. Pull them first, then push again." }
+    if has("permission denied", "authentication failed", "could not read username", "invalid username", "returned error: 403", "host key verification failed") {
+        return "The remote refused the sign-in. Check your SSH key or saved password."
+    }
+    if has("no upstream branch", "no configured push destination", "does not match any", "src refspec") { return "This branch has no remote branch yet. Set the remote and branch in Vault Settings." }
+    if has("does not appear to be a git repository", "repository not found", "no such remote") { return "The remote repository wasn't found. Check the remote in Vault Settings." }
+    if has("index.lock", "cannot lock ref") { return "Another git command is using this vault. Try again in a moment." }
+    if has("unmerged", "unresolved conflict", "merge conflict") { return "The vault has merge conflicts. Resolve them, then commit again." }
+    if has("please tell me who you are", "unable to auto-detect email", "empty ident") { return "Git doesn't know your name and email yet. Set user.name and user.email, then commit again." }
+    if has("gpg failed to sign", "failed to write commit object") { return "The commit couldn't be signed. Check your signing key." }
+    if has("nothing to commit", "nothing added to commit") { return "There is nothing to commit." }
+    return raw.split(separator: "\n").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? "Git gave no reason."
+}
+
+/// The remote-tracking branch the vault pushes to.
+func pushTarget(_ v: Vault) -> String {
+    if v.cfg.remote.isEmpty && v.cfg.branch.isEmpty { return "@{u}" }
+    let branch = v.cfg.branch.isEmpty ? ((try? git(v, ["branch", "--show-current"])) ?? "") : v.cfg.branch
+    return "\(v.cfg.remote.isEmpty ? upstreamRemote(v) : v.cfg.remote)/\(branch)"
 }
 
 /// Commits on HEAD that the push target doesn't have yet (0 if unknown).
-func unpushedCount(_ v: Vault) -> Int {
-    var target = "@{u}"
-    if !v.cfg.remote.isEmpty || !v.cfg.branch.isEmpty {
-        let branch = v.cfg.branch.isEmpty ? ((try? git(v, ["branch", "--show-current"])) ?? "") : v.cfg.branch
-        target = "\(v.cfg.remote.isEmpty ? upstreamRemote(v) : v.cfg.remote)/\(branch)"
-    }
-    return Int((try? git(v, ["rev-list", "--count", "\(target)..HEAD"])) ?? "") ?? 0
+func unpushedCount(_ v: Vault) -> Int { Int((try? git(v, ["rev-list", "--count", "\(pushTarget(v))..HEAD"])) ?? "") ?? 0 }
+
+/// The last push from this Mac: git notes each one in the remote-tracking branch's reflog ("update by push"; a fetch says "fetch").
+func lastPush(_ v: Vault) -> Date? {
+    let log = (try? git(v, ["log", "-g", "-n", "200", "--date=unix", "--format=%gd %gs", pushTarget(v)])) ?? ""
+    guard let line = log.split(separator: "\n").first(where: { $0.contains("update by push") }),
+          let open = line.range(of: "@{", options: .backwards), let close = line[open.upperBound...].firstIndex(of: "}"),
+          let seconds = TimeInterval(line[open.upperBound..<close]) else { return nil }
+    return Date(timeIntervalSince1970: seconds)
 }
 
 /// The remote of the current branch's upstream; "origin" if there is none.
@@ -264,6 +310,19 @@ func upstreamRemote(_ v: Vault) -> String {
 }
 
 func currentStatus(_ v: Vault) -> Status {
+    let now = Date()
+    var s = classify(v)
+    s.checked = now
+    guard s.state != "disabled", s.state != "error" || s.unpushed > 0 else { return s }
+    s.lastCommit = (try? git(v, ["log", "-1", "--format=%ct"])).flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
+    if v.cfg.push {
+        s.noRemoteBranch = (try? git(v, ["rev-parse", "-q", "--verify", pushTarget(v)])) == nil
+        s.lastPush = lastPush(v)
+    }
+    return s
+}
+
+private func classify(_ v: Vault) -> Status {
     guard v.cfg.enabled else { return Status(state: "disabled") }
     if let problem = vaultFolderProblem(v.path, requireRemote: false) {
         return Status(state: "error", error: problem.components(separatedBy: ". ")[0])

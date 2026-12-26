@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A panel under the menu bar icon.** Click the icon: one line says whether everything is backed up, and each vault has a card with its uncommitted files, unpushed commits, last commit and push, and the buttons to deal with them. A failed commit or push is explained there in plain words. Right-click or Control-click opens the menu, with every command it had.
+
+### Changed
+- A new look for the reminder, the commit and snooze prompts, About and Welcome. "Pushed", "Committed", a failed push and the banner reminder are now the app's own small cards at the top right instead of macOS notifications and alerts, with buttons such as Push Again and Commit….
+
 ## [0.6.2] - 2026-12-25
 
 ### Fixed

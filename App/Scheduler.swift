@@ -28,7 +28,7 @@ func runScheduledCheck(_ v: Vault) {
     noteReminder(v, conflict: lines.contains { changeLine($0).hasPrefix("Conflict: ") })
     usageCount("reminders")
     if v.cfg.notify == .banner { // a banner can't take an answer: treat it like a dismissed dialog
-        notify("\(lines.count) file\(lines.count == 1 ? "" : "s") uncommitted. Commit from the menu bar.", title: v.title)
+        notify(.reminder(files: lines.count), v)
         logLine("\(v.name): reminder banner, \(lines.count) files")
         s["due"] = isoString(nextDaily(Date(), v.cfg))
         saveState(v, s)
@@ -39,6 +39,8 @@ func runScheduledCheck(_ v: Vault) {
     let changes = shown + (lines.count > 15 ? "\n… and \(lines.count - 15) more" : "")
     let (button, msg, snoozeUntil) = askMain(v, changes)
     let now = Date()
+    if button == "Commit" { setBusy(v, commitWords(v)) }
+    defer { setBusy(v, nil) }
     switch button {
     case "Commit" where commitAndPush(v, msg):
         s.removeAll()
@@ -65,6 +67,7 @@ func selftest() {
     var s: State = [:]
     supportPromptSelftest()
     feedbackSelftest()
+    MainActor.assumeIsolated { panelSelftest() }
 
     precondition(["M Welcome.md", " M Welcome.md", "?? Daily/", "A  a.md", " D b.md", "R  c.md -> d.md", "UU e.md", "!! f"].map(changeLine)
         == ["Modified: Welcome.md", "Modified: Welcome.md", "New: Daily/", "New: a.md", "Deleted: b.md", "Renamed: c.md -> d.md", "Conflict: e.md", "!! f"], "reminder wording")
@@ -208,6 +211,10 @@ func selftest() {
     precondition(unpushedCount(vault(idA)) == 1 && currentStatus(vault(idA)).state == "clean", "push off: unpushed commits are expected")
     s1.config.vaults[0].push = true
     precondition(currentStatus(vault(idA)).state == "error" && currentStatus(vault(idA)).unpushed == 1, "push on: unpushed commits show as an error")
+    let dated = currentStatus(vault(idA))
+    precondition(abs(dated.lastCommit!.timeIntervalSinceNow) < 120 && abs(dated.lastPush!.timeIntervalSinceNow) < 120 && !dated.noRemoteBranch, "last commit and push are read from git")
+    let lone = currentStatus(Vault(path: repo("Lone", remote: false), statePath: tmp + "/state-Lone.json"))
+    precondition(lone.state == "clean" && lone.noRemoteBranch && lone.lastPush == nil && lone.lastCommit != nil, "no remote branch: clean, but it says so")
     s1.config.vaults[0].remote = "origin"
     s1.config.vaults[0].branch = "other"
     precondition(pushArgs(vault(idA)) == ["push", "-q", "origin", "HEAD:refs/heads/other"])
@@ -215,7 +222,9 @@ func selftest() {
     precondition(unpushedCount(vault(idA)) == 0, "pushed to the configured remote/branch")
     s1.config.vaults[0].remote = "nope"
     write(pa + "/note.md", "z")
-    do { _ = try commitVault(vault(idA), "x"); preconditionFailure("push to a missing remote must fail") } catch CommitError.push {} catch { preconditionFailure("\(error)") }
+    do { _ = try commitVault(vault(idA), "x"); preconditionFailure("push to a missing remote must fail") } catch CommitError.push(let e) {
+        precondition(plainGitError(e) == "The remote repository wasn't found. Check the remote in Vault Settings.", "a real git error in plain words: \(e)")
+    } catch { preconditionFailure("\(error)") }
     precondition(currentStatus(vault(idA)).state == "clean", "...but the commit landed")
     precondition(currentStatus(Vault(path: tmp + "/missing", statePath: "")).error == "Folder not found"
         && currentStatus(Vault(path: tmp + "/plain", statePath: "")).error == "Not a git repository", "error states")

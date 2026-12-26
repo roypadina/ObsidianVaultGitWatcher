@@ -1,6 +1,7 @@
 // About window (custom and fit to content: the standard About panel's credits box clips)
 // and the menu bar icon.
 import AppKit
+import PadinaDesignSystem
 import SwiftUI
 
 let appName = "Obsidian Vault Git Watcher"
@@ -13,7 +14,7 @@ enum AboutWindow {
 
     static func show() {
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: AboutView()))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: AboutView().environment(\.pdFloats, .system)))
             w.title = "About \(appName)"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
@@ -38,8 +39,8 @@ struct AboutView: View {
                 Text(appName).font(.title.bold())
                 Text("Version \(info["CFBundleShortVersionString"] as? String ?? "dev") (\(info["CFBundleVersion"] as? String ?? "-"))")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
-                Button("Check for Updates…") { Updates.check() }.padding(.top, 4)
+                    .foregroundStyle(Theme.look.secondaryInk)
+                Button("Check for Updates…") { Updates.check() }.pdButton(tip: "Look for a new version now").padding(.top, 4)
             }
 
             VStack(spacing: 8) {
@@ -52,15 +53,13 @@ struct AboutView: View {
 
             HStack {
                 Link(destination: koFiURL) { Text("Support on Ko-fi ☕").frame(minWidth: 140) }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .pdButton(.filled, tip: "Open Ko-fi in the browser")
                 Link(destination: repoURL) { Text("GitHub").frame(minWidth: 70) }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .pdButton(tip: "Open the source code in the browser")
             }
 
             Link("Report an issue", destination: repoURL.appendingPathComponent("issues"))
-                .font(.callout)
+                .font(.callout).foregroundStyle(Theme.look.accent)
 
             Divider().padding(.vertical, 4)
 
@@ -68,7 +67,7 @@ struct AboutView: View {
                 Text("Have an idea, or want to help build it?").font(.headline)
                 Text("Feature requests and pull requests are welcome. Ko-fi supporters go to the front of the queue.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.look.secondaryInk)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -76,23 +75,25 @@ struct AboutView: View {
                     Link(destination: URL(string: "https://github.com/roypadina/ObsidianVaultGitWatcher/issues/new?template=feature_request.yml")!) {
                         Text("Request a feature").frame(minWidth: 120)
                     }
-                    .buttonStyle(.bordered)
+                    .pdButton(tip: "Open the request form on GitHub")
 
                     Link(destination: URL(string: "https://github.com/roypadina/ObsidianVaultGitWatcher/blob/main/CONTRIBUTING.md")!) {
                         Text("Contribute").frame(minWidth: 90)
                     }
-                    .buttonStyle(.bordered)
+                    .pdButton(tip: "How to send a change")
                 }
             }
 
             Text("\(appName) © Roy Padina · MIT License. Not affiliated with Obsidian.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.look.secondaryInk)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(24)
         .frame(width: 380)
+        .background(Theme.look.window)
+        .sharedLook()
     }
 }
 

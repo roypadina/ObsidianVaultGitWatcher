@@ -1,29 +1,15 @@
-// Menu bar UI: status icon + menu, on top of the scheduler in Scheduler.swift. AppKit
-// only, no third-party deps. The menu bar glyph is a template image with a per-state badge
+// Menu bar UI: status icon + menu (the panel is in Panel.swift), on top of the scheduler in
+// Scheduler.swift. The menu bar glyph is a template image with a per-state badge
 // (menuBarImage in About.swift); vault submenu items use SF Symbols.
 // Config changes (Settings window, import, hand edits of config.json) land in
 // applyConfig(), which re-applies everything live.
 import Cocoa
-
-func promptText(title: String, message: String, defaultValue: String, confirm: String, fieldLabel: String) -> String? {
-    let alert = NSAlert()
-    alert.messageText = title
-    alert.informativeText = message
-    alert.addButton(withTitle: confirm)
-    alert.addButton(withTitle: "Cancel")
-    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
-    field.stringValue = defaultValue
-    field.setAccessibilityLabel(fieldLabel)
-    alert.accessoryView = field
-    alert.window.initialFirstResponder = field
-    MainActor.assumeIsolated { SupportPrompt.interrupted() }
-    // Forceful: only menu items (Commit…, Snooze…) ask, and on macOS 14+ the front app can refuse activate() (alert behind).
-    NSApp.activate(ignoringOtherApps: true)
-    return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
-}
+import PadinaDesignSystem
 
 class AppDelegate: NSObject, NSApplicationDelegate {
-    let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    /// The app is up: news becomes a notice. False in the command-line flags.
+    static var isRunning = false
+    lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     // ponytail: a serial queue instead of a lock — overlapping scheduleCheck() calls
     // (an FSEvent landing during an already-open hour-long dialog) just queue up harmlessly.
     let checkQueue = DispatchQueue(label: "com.roypadina.obsidian-vault-git-watcher.check")
@@ -37,11 +23,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let watcher = VaultWatcher()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.isRunning = true
         NSApp.setActivationPolicy(.accessory)
         NSApp.mainMenu = mainMenu()
         // Sparkle asks on the second launch before any check; never for a bare binary without a bundle.
         if Bundle.main.bundleIdentifier != nil { _ = Updates.controller }
-        statusItem.button?.imagePosition = .imageLeading
+        if let button = statusItem.button {
+            button.imagePosition = .imageLeading
+            button.target = self
+            button.action = #selector(iconClicked)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
 
         store.onApply = { [weak self] in self?.applyConfig() }
         watcher.onEvents = { [weak self] in self?.handleEvents($0) }
@@ -100,7 +92,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func scheduleCheck() {
         guard !checkPending else { return }
         checkPending = true
-        let vs = store.active // snapshot: Settings may change the config while a dialog is open
+        // snapshot: Settings may change the config while a dialog is open. A vault git is busy with is checked when that is done.
+        let vs = store.active.filter { store.busy[$0.cfg.id] == nil }
         checkQueue.async { [weak self] in
             // one vault after another, so two reminders never stack up as nested modals;
             // the next vault is checked as soon as the previous dialog closes.
@@ -112,7 +105,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: - Status -> icon + menu
+    // MARK: - Status -> icon + panel
 
     func refreshDisplay() {
         guard !refreshPending else { refreshAgain = true; return }
@@ -126,12 +119,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func show(_ statuses: [(Vault, Status)]) {
         refreshPending = false
-        let (supportShowing, feedbackShowing) = MainActor.assumeIsolated {
+        let keepIcon = MainActor.assumeIsolated {
             SupportPrompt.update(statuses)
             FeedbackPrompt.sendIfDue()
-            return (SupportPrompt.showing, FeedbackPrompt.showing)
+            // a card's answers are mirrored in the menu, and the panel hangs from the icon
+            return SupportPrompt.showing || FeedbackPrompt.showing || StatusPanel.shared.isShown
         }
         store.statuses = Dictionary(statuses.map { ($0.0.cfg.id, $0.1) }, uniquingKeysWith: { a, _ in a })
+        store.checkedAt = Date()
+        store.failures = store.failures.filter { id, failure in store.statuses[id].map { !failure.isOver($0) } ?? false }
         let active = statuses.filter { $0.0.cfg.enabled }
         // one icon for all vaults: the most urgent state wins
         let state = ["pending", "error", "snoozed", "skipped"].first { st in active.contains { $0.1.state == st } } ?? "clean"
@@ -140,13 +136,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             button.image = menuBarImage(for: state)
             let urgent = active.first { $0.1.state == state && state != "clean" }
             let label = urgent.map { "\(appName): \($0.0.name), \(statusText($0.1))" } ?? "\(appName): all vaults clean"
-            button.setAccessibilityLabel(label)
+            button.setAccessibilityLabel(label + ". Right-click or Control-click for the menu")
             // No toolTip: on macOS 27 a status-item tooltip can stick on screen and follow the pointer (stray banner).
             button.title = store.config.showFileCount && files > 0 ? "\(files)" : ""
         }
-        // the card's answers are mirrored in the menu: keep the icon up while it shows
-        statusItem.isVisible = store.config.menuBarIcon == .always || ["pending", "error"].contains(state) || supportShowing || feedbackShowing
-        statusItem.menu = buildMenu(active, supportShowing: supportShowing, feedbackShowing: feedbackShowing)
+        statusItem.isVisible = store.config.menuBarIcon == .always || ["pending", "error"].contains(state) || keepIcon
         rearmTimer()
         if refreshAgain { refreshAgain = false; refreshDisplay() }
     }
@@ -158,15 +152,76 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func rearmTimer() {
         deadlineTimer?.invalidate()
         deadlineTimer = nil
-        guard let next = store.active.compactMap({ nextDeadline(loadState($0), Date(), $0.cfg) }).min() else { return }
+        // Not for a vault git is busy with: its check waits, and a time already past would fire over and over.
+        guard let next = store.active.filter({ store.busy[$0.cfg.id] == nil }).compactMap({ nextDeadline(loadState($0), Date(), $0.cfg) }).min() else { return }
         let t = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in self?.scheduleCheck() }
         RunLoop.main.add(t, forMode: .common)
         deadlineTimer = t
     }
 
-    /// One submenu per watched vault, titled with the vault name and its status.
-    func buildMenu(_ statuses: [(Vault, Status)], supportShowing: Bool, feedbackShowing: Bool) -> NSMenu {
+    // MARK: - Clicks
+
+    /// A right click, or a Control-click.
+    static func isSecondary(_ type: NSEvent.EventType?, _ flags: NSEvent.ModifierFlags) -> Bool { type == .rightMouseUp || flags.contains(.control) }
+
+    /// A click opens the panel, a right click or Control-click the menu.
+    @MainActor @objc func iconClicked(_ sender: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        if Self.isSecondary(event?.type, event?.modifierFlags ?? []) { return showMenu() }
+        // A dialog waits for an answer, and nothing else can be clicked until then: bring it forward.
+        if let dialog = NSApp.modalWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            return dialog.makeKeyAndOrderFront(nil)
+        }
+        StatusPanel.shared.toggle(from: sender)
+    }
+
+    @MainActor private func showMenu() {
+        StatusPanel.shared.close()
+        // shortcut: set-then-clear `menu` is the community way to open a status menu (popUpStatusItemMenu is deprecated); re-test on each macOS.
+        statusItem.menu = buildMenu(store.active.map { ($0, store.statuses[$0.cfg.id]) }, supportShowing: SupportPrompt.showing, feedbackShowing: FeedbackPrompt.showing)
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    /// One submenu per watched vault, titled with the vault name and its status (nil: not read yet). Built per click.
+    @MainActor func buildMenu(_ statuses: [(Vault, Status?)], supportShowing: Bool, feedbackShowing: Bool) -> NSMenu {
         let menu = NSMenu()
+        addCardAnswers(menu, supportShowing: supportShowing, feedbackShowing: feedbackShowing)
+        if statuses.isEmpty {
+            menu.addItem(withTitle: store.config.vaults.isEmpty ? "No vaults yet" : "No vault is watched", action: nil, keyEquivalent: "")
+        }
+        for (v, s) in statuses {
+            let vaultItem = NSMenuItem(title: "\(v.name) — \(s.map(statusText) ?? "Checking…")", action: nil, keyEquivalent: "")
+            vaultItem.image = NSImage(systemSymbolName: symbolName(for: s?.state ?? "clean"), accessibilityDescription: s?.state)
+            vaultItem.submenu = vaultMenu(v, s ?? Status())
+            menu.addItem(vaultItem)
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(withTitle: Updates.menuTitle, action: #selector(checkForUpdates), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(.separator())
+        addFeedback(menu)
+        menu.addItem(.separator())
+        addAbout(menu)
+        menu.addItem(withTitle: "Quit \(appName)", action: #selector(quit), keyEquivalent: "q").target = self
+        return menu
+    }
+
+    /// What the panel's footer has no button for.
+    @MainActor func moreMenu() -> NSMenu {
+        let menu = NSMenu()
+        addCardAnswers(menu, supportShowing: SupportPrompt.showing, feedbackShowing: FeedbackPrompt.showing)
+        menu.addItem(withTitle: Updates.menuTitle, action: #selector(checkForUpdates), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        addFeedback(menu)
+        menu.addItem(.separator())
+        addAbout(menu)
+        return menu
+    }
+
+    private func addCardAnswers(_ menu: NSMenu, supportShowing: Bool, feedbackShowing: Bool) {
         if feedbackShowing { // the feedback card is mouse-only; same four answers here
             menu.addItem(.sectionHeader(title: "Feedback for \(appName)"))
             for (tag, title) in ["Report a Bug…", "Request a Feature…", "Not Now", "Don't Ask Again"].enumerated() {
@@ -185,65 +240,58 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             menu.addItem(.separator())
         }
-        if statuses.isEmpty {
-            menu.addItem(withTitle: store.config.vaults.isEmpty ? "No vaults yet" : "No vault is watched", action: nil, keyEquivalent: "")
+    }
+
+    /// A vault's commands: its submenu, and the ⋯ of its card.
+    func vaultMenu(_ v: Vault, _ s: Status) -> NSMenu {
+        let sub = NSMenu()
+        if ["pending", "snoozed", "skipped"].contains(s.state) {
+            addItem(sub, "Commit & push…", #selector(commitAction), v)
+            let snoozeItem = NSMenuItem(title: "Snooze…", action: nil, keyEquivalent: "")
+            snoozeItem.submenu = snoozeMenu(v)
+            sub.addItem(snoozeItem)
+            addItem(sub, "Skip these changes", #selector(skipAction), v)
+            sub.addItem(.separator())
         }
-
-        for (v, s) in statuses {
-            let vaultItem = NSMenuItem(title: "\(v.name) — \(statusText(s))", action: nil, keyEquivalent: "")
-            vaultItem.image = NSImage(systemSymbolName: symbolName(for: s.state), accessibilityDescription: s.state)
-            let sub = NSMenu()
-
-            if ["pending", "snoozed", "skipped"].contains(s.state) {
-                addItem(sub, "Commit & push…", #selector(commitAction), v)
-
-                let snoozeItem = NSMenuItem(title: "Snooze…", action: nil, keyEquivalent: "")
-                let snoozeMenu = NSMenu()
-                for h in v.cfg.snoozeHours {
-                    addItem(snoozeMenu, hoursLabel(h), #selector(snoozeFor), v).tag = Int((h * 60).rounded())
-                }
-                addItem(snoozeMenu, "Custom…", #selector(snoozeCustom), v)
-                addItem(snoozeMenu, untilLabel(v.cfg), #selector(snoozeTomorrow), v)
-                snoozeItem.submenu = snoozeMenu
-                sub.addItem(snoozeItem)
-
-                addItem(sub, "Skip these changes", #selector(skipAction), v)
-                sub.addItem(.separator())
-            }
-            if s.unpushed > 0 {
-                addItem(sub, "Push \(s.unpushed) commit\(s.unpushed == 1 ? "" : "s")", #selector(pushAction), v)
-                sub.addItem(.separator())
-            }
-
-            addItem(sub, "Open vault folder", #selector(openFolder), v)
-            addItem(sub, "Open in Obsidian", #selector(openObsidian), v)
-            addItem(sub, "Vault Settings…", #selector(openSettings), v)
-            vaultItem.submenu = sub
-            menu.addItem(vaultItem)
+        if s.unpushed > 0 {
+            addItem(sub, "Push \(s.unpushed) commit\(s.unpushed == 1 ? "" : "s")", #selector(pushAction), v)
+            sub.addItem(.separator())
         }
+        addItem(sub, "Open vault folder", #selector(openFolder), v)
+        addItem(sub, "Open in Obsidian", #selector(openObsidian), v)
+        addItem(sub, "Vault Settings…", #selector(openSettings), v)
+        return sub
+    }
 
-        menu.addItem(.separator())
-        menu.addItem(withTitle: MainActor.assumeIsolated { Updates.menuTitle }, action: #selector(checkForUpdates), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        menu.addItem(.separator())
+    func snoozeMenu(_ v: Vault) -> NSMenu {
+        let menu = NSMenu()
+        for h in v.cfg.snoozeHours {
+            addItem(menu, hoursLabel(h), #selector(snoozeFor), v).tag = Int((h * 60).rounded())
+        }
+        addItem(menu, "Custom…", #selector(snoozeCustom), v)
+        addItem(menu, untilLabel(v.cfg), #selector(snoozeTomorrow), v)
+        return menu
+    }
+
+    private func addFeedback(_ menu: NSMenu) {
         menu.addItem(withTitle: "Report a Bug…", action: #selector(reportBug), keyEquivalent: "").target = self
         let previewFeedback = menu.addItem(withTitle: "Show Feedback Prompt Now", action: #selector(previewFeedbackCard), keyEquivalent: "")
         previewFeedback.target = self
         previewFeedback.keyEquivalentModifierMask = .option // hold ⌥: preview the feedback card without recording an ask
         previewFeedback.isAlternate = true
         menu.addItem(withTitle: "Request a Feature…", action: #selector(requestFeature), keyEquivalent: "").target = self
-        menu.addItem(.separator())
+    }
+
+    private func addAbout(_ menu: NSMenu) {
         menu.addItem(withTitle: "About \(appName)", action: #selector(about), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Support on Ko-fi ☕", action: #selector(koFi), keyEquivalent: "").target = self
         let preview = menu.addItem(withTitle: "Show Support Prompt Now", action: #selector(previewSupport), keyEquivalent: "")
         preview.target = self
         preview.keyEquivalentModifierMask = .option // hold ⌥: preview the support card without recording an ask
         preview.isAlternate = true
-        menu.addItem(withTitle: "Quit \(appName)", action: #selector(quit), keyEquivalent: "q").target = self
-        return menu
     }
 
-    @objc func checkForUpdates() { MainActor.assumeIsolated { Updates.check() } }  // menu actions run on main
+    @objc func checkForUpdates() { closePanel(); MainActor.assumeIsolated { Updates.check() } }  // menu actions run on main
 
     /// Menu item whose action gets its vault back via representedObject.
     @discardableResult
@@ -299,52 +347,49 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor @objc func openSettings(_ sender: Any? = nil) {
-        let v = (sender as? NSMenuItem)?.representedObject as? Vault
-        if let v { store.selection = v.cfg.id }
-        SettingsWindow.show(vaultsTab: v != nil)
+        if let v = (sender as? NSMenuItem)?.representedObject as? Vault { return vaultSettings(v) }
+        SettingsWindow.show()
         refreshDisplay()
     }
 
-    @objc func commitAction(_ sender: NSMenuItem) {
-        let v = sender.representedObject as! Vault
-        guard let msg = promptText(title: "Commit \(v.name) changes", message: "Commit message (empty: \"\(v.cfg.commitMessage)\"):", defaultValue: "", confirm: "Commit", fieldLabel: "Commit message") else { return }
-        cliCommit(v, msg)
+    @MainActor func vaultSettings(_ v: Vault) {
+        store.selection = v.cfg.id
+        SettingsWindow.show(vaultsTab: true)
         refreshDisplay()
     }
 
-    @objc func snoozeFor(_ sender: NSMenuItem) {
-        cliSnoozeHours(sender.representedObject as! Vault, String(Double(sender.tag) / 60))
-        refreshDisplay()
-    }
+    private func closePanel() { MainActor.assumeIsolated { StatusPanel.shared.close() } }
+    private func vault(_ sender: NSMenuItem) -> Vault { sender.representedObject as! Vault }
 
-    @objc func snoozeCustom(_ sender: NSMenuItem) {
-        let v = sender.representedObject as! Vault
-        var message = "Snooze for how many hours?"
-        var input = "3"
-        // ask again until it is one positive number: cliSnoozeHours would turn "abc" into 1 hour and "0" into now
-        while let text = promptText(title: "Snooze \(v.name)", message: message, defaultValue: input, confirm: "Snooze", fieldLabel: "Hours") {
-            if let hours = parseHours(text), hours.count == 1 {
-                cliSnoozeHours(v, String(hours[0]))
-                refreshDisplay()
-                return
-            }
-            input = text
-            message = "Enter hours, for example 0.5 or 3."
+    // MARK: - What a vault's buttons and menu items do
+
+    /// Commit or push off the main thread; the vault's card says so meanwhile. One at a time for a vault.
+    private func run(_ v: Vault, _ doing: String, _ work: @escaping () -> Void) {
+        guard store.busy[v.cfg.id] == nil else { return }
+        store.busy[v.cfg.id] = doing
+        DispatchQueue.global(qos: .userInitiated).async {
+            work()
+            DispatchQueue.main.async { store.busy[v.cfg.id] = nil; self.refreshDisplay() }
         }
     }
 
-    @objc func snoozeTomorrow(_ sender: NSMenuItem) { cliSnoozeTomorrow(sender.representedObject as! Vault); refreshDisplay() }
-
-    @objc func skipAction(_ sender: NSMenuItem) { cliSkip(sender.representedObject as! Vault); refreshDisplay() }
-
-    @objc func pushAction(_ sender: NSMenuItem) { pushNow(sender.representedObject as! Vault); refreshDisplay() }
-
-    @objc func openFolder(_ sender: NSMenuItem) {
-        NSWorkspace.shared.open(URL(fileURLWithPath: (sender.representedObject as! Vault).path))
+    /// Asks for the message first.
+    @MainActor func commit(_ v: Vault) {
+        guard let msg = promptText(title: "Commit \(v.name) changes", message: "Commit message (empty: \"\(v.cfg.commitMessage)\"):", defaultValue: "", confirm: "Commit", fieldLabel: "Commit message", icon: "checkmark") else { return }
+        commit(v, msg)
     }
 
-    @objc func openObsidian(_ sender: NSMenuItem) {
-        let v = sender.representedObject as! Vault
+    func commit(_ v: Vault, _ msg: String) {
+        run(v, commitWords(v)) { cliCommit(v, msg) }
+    }
+
+    func push(_ v: Vault) { run(v, "Pushing…") { pushNow(v) } }
+
+    func skip(_ v: Vault) { cliSkip(v); refreshDisplay() }
+
+    func showFolder(_ v: Vault) { NSWorkspace.shared.open(URL(fileURLWithPath: v.path)) }
+
+    func showInObsidian(_ v: Vault) {
         if !v.cfg.obsidianVault.isEmpty,
            let name = v.cfg.obsidianVault.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
            let url = URL(string: "obsidian://open?vault=\(name)") {
@@ -357,11 +402,44 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         try? p.run()
     }
 
+    @MainActor @objc func commitAction(_ sender: NSMenuItem) { commit(vault(sender)) }
+
+    @objc func snoozeFor(_ sender: NSMenuItem) {
+        cliSnoozeHours(vault(sender), String(Double(sender.tag) / 60))
+        refreshDisplay()
+    }
+
+    @MainActor @objc func snoozeCustom(_ sender: NSMenuItem) {
+        let v = vault(sender)
+        var message = "Snooze for how many hours?"
+        var input = "3"
+        // ask again until it is one positive number: cliSnoozeHours would turn "abc" into 1 hour and "0" into now
+        while let text = promptText(title: "Snooze \(v.name)", message: message, defaultValue: input, confirm: "Snooze", fieldLabel: "Hours", icon: "clock") {
+            if let hours = parseHours(text), hours.count == 1 {
+                cliSnoozeHours(v, String(hours[0]))
+                refreshDisplay()
+                return
+            }
+            input = text
+            message = "Enter hours, for example 0.5 or 3."
+        }
+    }
+
+    @objc func snoozeTomorrow(_ sender: NSMenuItem) { cliSnoozeTomorrow(vault(sender)); refreshDisplay() }
+
+    @objc func skipAction(_ sender: NSMenuItem) { skip(vault(sender)) }
+
+    @objc func pushAction(_ sender: NSMenuItem) { push(vault(sender)) }
+
+    @objc func openFolder(_ sender: NSMenuItem) { showFolder(vault(sender)) }
+
+    @objc func openObsidian(_ sender: NSMenuItem) { showInObsidian(vault(sender)) }
+
     @MainActor @objc func about() { AboutWindow.show() }
 
     @objc func openHelp() { NSWorkspace.shared.open(repoURL.appendingPathComponent("wiki")) }
 
-    @objc func koFi() { NSWorkspace.shared.open(koFiURL) }
+    @objc func koFi() { closePanel(); NSWorkspace.shared.open(koFiURL) }
 
     @objc func answerSupport(_ sender: NSMenuItem) {
         let answer: [SupportPromptState.Answer] = [.support, .snooze, .never]
@@ -372,14 +450,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor @objc func requestFeature() { FeedbackWindow.show(.feature) }
 
-    @MainActor @objc func previewFeedbackCard() { FeedbackPrompt.present(record: false) }
+    @MainActor @objc func previewFeedbackCard() { closePanel(); FeedbackPrompt.present(record: false) }
 
     @objc func answerFeedback(_ sender: NSMenuItem) {
         let answer: [FeedbackPromptState.Answer] = [.report(.bug), .report(.feature), .notNow, .never]
         MainActor.assumeIsolated { FeedbackCardPanel.answer(answer[sender.tag]) }
     }
 
-    @objc func previewSupport() { MainActor.assumeIsolated { SupportPrompt.present(record: false) } }
+    @objc func previewSupport() { closePanel(); MainActor.assumeIsolated { SupportPrompt.present(record: false) } }
 
     @objc func quit() { NSApp.terminate(nil) }
 }

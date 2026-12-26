@@ -24,7 +24,7 @@ one menu bar icon, any number of vaults, each with its own schedule.
 
 <br>
 
-<img src="docs/demo.gif" alt="Demo: a badge appears on the menu bar icon, the menu lists each vault's status, a reminder dialog lists the changed files, and typing a message and clicking Commit commits and pushes" width="720">
+<img src="docs/demo.gif" alt="Demo: a badge appears on the menu bar icon, the panel shows each vault's state, a reminder dialog lists the changed files, and typing a message and clicking Commit commits and pushes" width="720">
 
 <br>
 
@@ -42,24 +42,31 @@ one menu bar icon, any number of vaults, each with its own schedule.
 - **Daily fallback.** Dismiss a reminder and the next one comes at your daily reminder time
   (default 10:00, every day, or only the days you pick). Missed it while the Mac was asleep?
   It shows up on wake.
-- **Commit & push in one click**, from the reminder or the menu. An empty message uses
+- **One look says if everything is backed up.** Click the menu bar icon for a small panel: one
+  card per vault with its uncommitted files, unpushed commits, last commit and last push, and the
+  buttons to deal with them.
+- **Commit & push in one click**, from the reminder, the panel or the menu. An empty message uses
   your template (`Vault update {date}` by default). A failed push is reported on its own:
-  the commit still lands, the vault shows "N commits not pushed", and the menu gets a
-  **Push** item.
+  the commit still lands, and the vault's card says in plain words what went wrong, with a
+  **Push** button.
 - **Snooze or skip.** Snooze for 1 or 3 hours (your choice of options), a custom number of
   hours or until the next reminder time. Skip ignores exactly this set of changes until
   something changes again.
 - **Any number of vaults**, each with its own settings: quiet period, reminder time and days,
   dialog or notification banner, snooze options, message template, what to stage, ignored
   paths, push on or off, remote and branch.
-- **Live status** in the menu bar and in Settings: clean, files uncommitted, snoozed, skipped,
+- **Live status** in the menu bar, the panel and Settings: clean, files uncommitted, snoozed, skipped,
   or an error such as a missing folder or unpushed commits.
 - **Native Settings window** (⌘,). Every change saves and applies immediately.
 - **Lightweight.** FSEvents and exact timers, no polling. No dependencies beyond `git`.
 
 <p align="center">
-  <img src="docs/screenshots/reminder.png" alt="The reminder dialog: changed files, a commit message field, a snooze picker and the Commit, Snooze and Skip buttons" width="320">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/panel-dark.png"><img src="docs/screenshots/panel-light.png" alt="The panel: 3 of 4 not backed up, then a card for each vault with its state, last commit and push, and buttons such as Commit and Push, Snooze and Skip" width="400"></picture>
   &nbsp;&nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/reminder-dark.png"><img src="docs/screenshots/reminder.png" alt="The reminder dialog: changed files, a commit message field, a snooze picker and the Skip, Snooze and Commit buttons" width="340"></picture>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/general.png" alt="Settings, General tab: launch at login, menu bar icon, log file, config export and import, usage data, About" width="480">
 </p>
 
@@ -113,7 +120,14 @@ and open it again (the running copy keeps the old version until it restarts).
 </p>
 
 Left to right: clean, changes waiting for a reminder, error (missing folder, not a repo,
-commits not pushed), snoozed, skipped. The menu has one submenu per vault ("Notes — 3 files
+commits not pushed), snoozed, skipped.
+
+**Click** the icon for the panel. Its first line says whether everything is backed up; each vault's
+card has **Commit & Push…**, **Snooze**, **Skip** and **Push** when they apply, a button that opens it in
+Obsidian, and **⋯** with the rest. The arrow keys move between the cards, Return presses the card's main
+button, Space opens its **⋯** menu, ⌘R checks again and Esc closes the panel.
+
+**Right-click** (or Control-click) the icon for the menu. It has one submenu per vault ("Notes — 3 files
 uncommitted") with **Commit & push…**, **Snooze**, **Skip these changes**, **Push**, **Open
 vault folder**, **Open in Obsidian** and **Vault Settings…**, then **Settings…** (⌘,),
 **Report a Bug…**, **Request a Feature…**, **About**, **Support on Ko-fi ☕** and **Quit Obsidian Vault Git Watcher**.
@@ -177,8 +191,8 @@ credentials.
 
 ## Limitations
 
-- The reminder is a dialog or a notification banner; the banner has no buttons (use the
-  menu to commit).
+- The reminder is a dialog or a notification banner; the banner goes after a
+  while (the icon and the panel keep showing the vault).
 - After `brew upgrade` the running copy keeps the old version until you quit and reopen it.
 - One app instance watches every vault; it does not merge, pull or resolve conflicts.
 - Not affiliated with Obsidian. It works with any git repository.
@@ -212,7 +226,7 @@ your IP address. The first report waits at least 24 hours after you install or u
 counts not yet sent, and nothing more is sent.
 
 **Bug reports and feature requests** you send from the app (**Report a Bug…** and **Request a Feature…** in the
-menu) go through the same relay and become public GitHub issues. They hold what you type, the app and Mac details
+menu, or **Report a Bug** and **More** in the panel) go through the same relay and become public GitHub issues. They hold what you type, the app and Mac details
 shown under the checkbox (app and macOS version, Apple Silicon or Intel, how many vaults are set up and watched, launch at login
 on/off, where git is installed; ticked by default, untick to leave them out) and, only if you tick it, the recent log reduced to
 fixed phrases with their times: app started (with how many vaults it watches), launch at login on or off, config file reloaded,
@@ -233,7 +247,7 @@ cd ObsidianVaultGitWatcher
 ./install.sh
 ```
 
-`install.sh` builds the app with `swiftc` (no Xcode project, no third-party dependencies),
+`install.sh` builds the app with `swiftc` (no Xcode project; it downloads Sparkle and the app's [design package](https://github.com/roypadina/PadinaDesignSystem) once),
 installs it to `/Applications`, installs the LaunchAgent and starts it. Re-run it after every
 change. `./build.sh` alone builds `build/ObsidianVaultGitWatcher.app` without installing;
 `./build.sh dist` also makes the release zip. A build you make yourself isn't quarantined, so

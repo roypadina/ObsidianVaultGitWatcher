@@ -34,6 +34,7 @@ OBSIDIAN_VAULT_GIT_WATCHER_CONFIG=/tmp/ovgw-test/config.json \
 - `App/Config.swift` — `config.json` (schema, validation, live reload).
 - `App/Scheduler.swift` — the scheduled check and the `--selftest` suite.
 - `App/AppDelegate.swift` — menu bar icon and menu, FSEvents, timers.
+- `App/Panel.swift`, `App/Notices.swift`, `App/Look.swift` — the panel, the small cards after a commit or push, and the shared look's accent.
 - `App/Settings.swift` — the Settings window (SwiftUI); `App/About.swift` — About window.
 - `App/Dialogs.swift` — reminder dialog, commit and push.
 - `Assets/icons` — SVG sources for the app and menu bar icons; regenerate the PNG/icns

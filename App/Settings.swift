@@ -4,6 +4,7 @@
 // draft and only written once valid, with the problem shown under the field.
 import OSLog
 import AppKit
+import PadinaDesignSystem
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -19,6 +20,7 @@ final class AccessoryWindows: NSObject, NSWindowDelegate {
     static let log = Logger(subsystem: "com.roypadina.ObsidianVaultGitWatcher", category: "activation")
 
     func show(_ window: NSWindow, userAction: Bool = true) {
+        StatusPanel.shared.close()
         SupportPrompt.interrupted()
         window.delegate = self
         NSApp.setActivationPolicy(.regular)
@@ -57,6 +59,11 @@ final class AccessoryWindows: NSObject, NSWindowDelegate {
     }
 }
 
+extension View {
+    /// The shared type and accent only: the controls and colours stay the system's.
+    func settingsLook() -> some View { fontDesign(.rounded).tint(Theme.controls) }
+}
+
 @MainActor
 enum SettingsWindow {
     private static var window: NSWindow?
@@ -74,7 +81,7 @@ enum SettingsWindow {
         tabs.tabStyle = .toolbar
         for (label, symbol, view, size) in [("General", "gearshape", AnyView(GeneralPane()), generalSize),
                                             ("Vaults", "folder", AnyView(VaultsPane()), vaultsSize)] {
-            let host = NSHostingController(rootView: view.environmentObject(store))
+            let host = NSHostingController(rootView: view.settingsLook().environmentObject(store))
             host.sizingOptions = [] // fixed pane size; the tab view controller sizes the window from it
             host.preferredContentSize = size
             host.title = label // becomes the window title
@@ -676,7 +683,7 @@ struct Caption: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(.caption).foregroundStyle(Color(nsColor: .secondaryLabelColor)).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -696,8 +703,8 @@ func reveal(_ path: String) {
 }
 
 /// Debug (--snapshots DIR): README/wiki images, light and dark, rendered in windows that
-/// are never put on screen: both Settings panes, About, the reminder dialog (for the first
-/// vault) and the menu bar icon states.
+/// are never put on screen: the panel in its states, the notices, the dialogs (for the first
+/// vault), both Settings panes, About, Welcome and the menu bar icon states.
 func snapshotSettings(to dir: String) {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
@@ -705,9 +712,10 @@ func snapshotSettings(to dir: String) {
     store.statuses = Dictionary(store.vaults.map { ($0.cfg.id, currentStatus($0)) }, uniquingKeysWith: { a, _ in a })
     store.selection = store.config.vaults.first?.id
     var shots: [(name: String, view: AnyView, size: CGSize?)] = [
-        ("general", AnyView(GeneralPane()), MainActor.assumeIsolated { generalSize }), ("vaults", AnyView(VaultsPane()), vaultsSize),
+        ("general", AnyView(GeneralPane().settingsLook()), MainActor.assumeIsolated { generalSize }), ("vaults", AnyView(VaultsPane().settingsLook()), vaultsSize),
         ("about", AnyView(AboutView()), nil), ("welcome", AnyView(WelcomeView(onOpenSettings: {}, onDone: {})), nil),
     ]
+    shots += MainActor.assumeIsolated { lookShots() }
     if ProcessInfo.processInfo.environment["RENDER_FEEDBACK"] == "1" {  // dev: the card + form renders, and Settings with its Usage Data section (needs a FEEDBACK_ENDPOINT build)
         MainActor.assumeIsolated { FeedbackPrompt.configure() }
         shots += MainActor.assumeIsolated { feedbackShots() }
@@ -736,13 +744,6 @@ func snapshotSettings(to dir: String) {
     func extras() {
         for (mode, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
-                if mode == "light", let v = store.active.first { // its vibrant background renders white off screen: light only
-                    let lines = statusLines(v).map(changeLine)
-                    let (alert, _, _, _) = reminderAlert(v, lines.prefix(15).joined(separator: "\n"))
-                    alert.window.appearance = NSAppearance(named: appearance)
-                    alert.layout()
-                    write(alert.window.contentView!, "dialog-\(mode)")
-                }
                 // menu bar states: template glyphs tinted like the menu bar draws them
                 let states = ["clean", "pending", "error", "snoozed", "skipped"]
                 let strip = NSImage(size: NSSize(width: 18 * states.count + 14 * (states.count + 1), height: 30), flipped: false) { rect in
@@ -772,23 +773,69 @@ func snapshotSettings(to dir: String) {
         }
     }
 
-    func next() {
-        guard !jobs.isEmpty else {
-            extras()
-            print("wrote PNGs to \(dir)")
-            exit(0)
-        }
-        let (name, view, size, appearance) = jobs.removeFirst()
+    /// Sharp pictures, whatever screen is attached.
+    final class ShotWindow: NSWindow { override var backingScaleFactor: CGFloat { 2 } }
+
+    for (_, view, size, appearance) in jobs {
         let host = NSHostingView(rootView: view.environmentObject(store))
-        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size ?? host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
+        let w = ShotWindow(contentRect: NSRect(origin: .zero, size: size ?? host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
         w.appearance = NSAppearance(named: appearance)
         w.contentView = host
         windows.append(w)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { // let SwiftUI lay out and run onAppear/task
-            write(w.contentView!, name)
-            next()
-        }
     }
-    DispatchQueue.main.async { next() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { // let SwiftUI lay out and run onAppear/task
+        for (job, w) in zip(jobs, windows) { write(w.contentView!, job.0) }
+        extras()
+        print("wrote PNGs to \(dir)")
+        exit(0)
+    }
     app.run()
+}
+
+/// The panel, the notices and the dialogs with made-up vaults (and the first configured one).
+@MainActor func lookShots() -> [(name: String, view: AnyView, size: CGSize?)] {
+    /// A panel over its own config, in a temporary file.
+    func panel(_ vaults: [(String, Status?)], room: CGFloat = 800, cursor: Int? = nil, change: (ConfigStore, [UUID]) -> Void = { _, _ in }) -> AnyView {
+        let demo = ConfigStore(path: NSTemporaryDirectory() + "ovgw-shots-\(UUID().uuidString)/config.json")
+        demo.config.vaults = vaults.map { VaultConfig(path: "~/Vaults/\($0.0)") }
+        let ids = demo.config.vaults.map(\.id)
+        demo.statuses = Dictionary(uniqueKeysWithValues: zip(ids, vaults.map(\.1)).compactMap { id, s in s.map { (id, $0) } })
+        demo.checkedAt = Date()
+        change(demo, ids)
+        return AnyView(PanelView(app: nil, room: room, cursor: cursor.map { ids[$0] }).environmentObject(demo))
+    }
+    func ago(_ hours: Double) -> Date { Date(timeIntervalSinceNow: -hours * 3600) }
+    let clean = Status(lastCommit: ago(3), lastPush: ago(3)), changed = Status(state: "pending", files: 3, lastCommit: ago(26), lastPush: ago(26))
+    let ahead = Status(state: "error", unpushed: 2, error: "2 commits not pushed", lastCommit: ago(5), lastPush: ago(72))
+    let snoozed = Status(state: "snoozed", files: 1, due: isoString(nextDaily(Date())), lastCommit: ago(49), lastPush: ago(49))
+    let failure = VaultFailure(ofCommit: false, plain: plainGitError("could not resolve host"), details: "fatal: unable to access 'https://git.example.com/me/recipes.git/': Could not resolve host: git.example.com")
+    let v = store.active.first ?? Vault(path: NSHomeDirectory() + "/Vaults/Notes", statePath: ""), other = Vault(path: "/x/Recipes", statePath: "b"), third = Vault(path: "/x/Garden", statePath: "c")
+    let many = (1...9).map { ("Vault \($0)", $0 % 3 == 0 ? changed : clean) as (String, Status?) }
+    func notice(_ items: [Notices.Item], open: Bool = false) -> AnyView {
+        let block = PDNoticeBlock(compact: true)
+        return AnyView(Notices.view(items, block: block, open: open))
+    }
+    let committed = Notices.Item(.committed("Weekly review", pushed: true), v), failed = Notices.Item(.pushFailed(failure, justCommitted: true), other)
+    let input = DialogInput(), message = DialogInput()
+    message.text = "Weekly review"
+    let changes = "Modified: Welcome.md\nModified: Meeting notes.md\nNew: Daily/"
+    func dialog(_ view: some View) -> AnyView { AnyView(view.sharedLook().environment(\.pdFloats, .system)) }
+    return [
+        ("panel", panel([("Notes", changed), ("Recipes", ahead), ("Garden", snoozed), ("Journal", clean)]), nil),
+        ("panel-clear", panel([("Notes", clean), ("Journal", clean)]), nil),
+        ("panel-trouble", panel([("Recipes", ahead), ("A vault with quite a long name that never fits on one line", changed), ("Old notes", Status(state: "error", error: "Folder not found")),
+                                 ("Sketches", Status(noRemoteBranch: true, lastCommit: ago(400))), ("יומן", Status(state: "skipped", files: 2, lastCommit: ago(30), lastPush: ago(30)))], room: 1100, cursor: 1) {
+            $0.failures[$1[0]] = failure
+            $0.busy[$1[1]] = "Committing and pushing…"
+        }, nil),
+        ("panel-both", panel([("Notes", Status(state: "pending", files: 12, unpushed: 3, lastCommit: ago(0), lastPush: ago(200)))]), nil),
+        ("panel-many", panel(many, room: 640), CGSize(width: PanelView.width, height: 640)),
+        ("panel-empty", panel([]), nil),
+        ("panel-first", panel([("Notes", nil), ("Journal", nil)]) { s, _ in s.checkedAt = nil }, nil),
+        ("notice-done", notice([committed]), nil), ("notice-done-open", notice([committed], open: true), nil), ("notice-failed", notice([failed]), nil),
+        ("notice-reminder", notice([Notices.Item(.reminder(files: 3), v)]), nil), ("notice-group", notice([failed, committed, Notices.Item(.reminder(files: 1), third)]), nil),
+        ("dialog", dialog(ReminderView(name: v.name, changes: changes, choices: snoozeChoices(v).map(\.title), input: input)), nil),
+        ("dialog-long", dialog(ReminderView(name: v.name, changes: (1...15).map { "Modified: Projects/2026/A rather long folder name/Note number \($0).md" }.joined(separator: "\n") + "\n… and 7 more", choices: ["1 hour"], input: message)), nil),
+        ("prompt", dialog(PromptView(title: "Commit \(v.name) changes", message: "Commit message (empty: \"\(v.cfg.commitMessage)\"):", confirm: "Commit", fieldLabel: "Commit message", icon: "checkmark", input: message)), nil),
+    ]
 }

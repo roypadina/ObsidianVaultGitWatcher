@@ -1,32 +1,8 @@
-// Dialogs, ported from the original Python prototype's osa()/ask_main()/commit().
-// The scheduled reminder is a native NSAlert so the snooze picker can sit in the same
-// window as the commit field (osascript's display dialog caps out at 3 buttons); its
-// "giving up after 3600" auto-dismiss is kept with a modal-mode Timer. Alerts and
-// notifications after a commit are still osascript calls.
+// The reminder and the small text prompts (the shared look's sheet in a modal panel: a notice never takes the keyboard, and
+// these have a field to type in), and commit and push. What came of them is a notice (Notices.swift).
 import Cocoa
-
-/// Runs AppleScript `lines` wrapped in `on run argv ... end run`, passing argv
-/// positionally (avoids quoting). nil on error/cancel.
-@discardableResult
-func osa(_ lines: [String], _ argv: [String]) -> String? {
-    var cmdArgs: [String] = []
-    for line in (["on run argv"] + lines + ["end run"]) { cmdArgs += ["-e", line] }
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-    p.arguments = cmdArgs + argv
-    let outPipe = Pipe()
-    p.standardOutput = outPipe
-    p.standardError = Pipe()
-    do { try p.run() } catch { return nil }
-    p.waitUntilExit()
-    guard p.terminationStatus == 0 else { return nil }
-    let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-    return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-}
-
-func notify(_ text: String, title: String) {
-    osa(["display notification (item 1 of argv) with title (item 2 of argv)"], [text, title])
-}
+import PadinaDesignSystem
+import SwiftUI
 
 func hoursLabel(_ h: Double) -> String {
     h < 1 ? "\(Int((h * 60).rounded())) minutes" : "\(formatHours(h)) hour\(h == 1 ? "" : "s")"
@@ -44,54 +20,131 @@ func untilLabel(_ cfg: VaultConfig) -> String {
 
 typealias SnoozeChoice = (title: String, until: (Date) -> Date)
 
-/// The reminder dialog: Commit / Snooze / Skip, with a commit message field and the snooze
-/// duration picker in the same window (also rendered by --snapshot-settings).
-func reminderAlert(_ v: Vault, _ changes: String) -> (NSAlert, NSTextField, NSPopUpButton, [SnoozeChoice]) {
-    let snoozeChoices: [SnoozeChoice] = v.cfg.snoozeHours.map { h in
-        (hoursLabel(h), { $0.addingTimeInterval(h * 3600) })
-    } + [(untilLabel(v.cfg), { nextDaily($0, v.cfg) })]
-
-    let alert = NSAlert()
-    alert.messageText = "\(v.name) has uncommitted changes"
-    alert.informativeText = changes
-    for title in ["Commit", "Snooze", "Skip these changes"] { alert.addButton(withTitle: title) }
-
-    let field = NSTextField(frame: NSRect(x: 0, y: 32, width: 300, height: 24))
-    field.placeholderString = "Commit message (optional)"
-    field.setAccessibilityLabel("Commit message")
-    let label = NSTextField(labelWithString: "Snooze for:")
-    label.frame = NSRect(x: 0, y: 4, width: 80, height: 18)
-    let picker = NSPopUpButton(frame: NSRect(x: 80, y: 0, width: 220, height: 26), pullsDown: false)
-    picker.addItems(withTitles: snoozeChoices.map(\.title))
-    picker.setAccessibilityLabel("Snooze for")
-    let box = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 56))
-    [field, label, picker].forEach(box.addSubview)
-    alert.accessoryView = box
-    alert.window.initialFirstResponder = field
-    return (alert, field, picker, snoozeChoices)
+/// A small window with fields that runs modally. It can become key but not main, so AccessoryWindows and the Ko-fi card don't count it.
+private final class DialogPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
 }
 
-/// The scheduled reminder: shows reminderAlert(); auto-dismisses after an hour.
+/// `view` in a panel with no title bar to see: drag it anywhere.
+@MainActor
+func dialogPanel(_ title: String, _ view: some View) -> NSPanel {
+    let host = NSHostingView(rootView: view.sharedLook().environment(\.pdFloats, .system))
+    host.safeAreaRegions = [] // the hidden title bar takes no room
+    let p = DialogPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+    p.title = title // VoiceOver
+    p.titleVisibility = .hidden
+    p.titlebarAppearsTransparent = true
+    p.isMovableByWindowBackground = true
+    p.isReleasedWhenClosed = false
+    p.hidesOnDeactivate = false
+    p.contentView = host
+    let size = host.fittingSize
+    p.setContentSize(NSSize(width: size.width, height: size.height.rounded(.up))) // a fraction less, and the title is cut
+    return p
+}
+
+/// Runs `view` as a dialog until one of its buttons calls `NSApp.stopModal`.
+@MainActor
+func runDialog(_ title: String, _ view: some View) -> NSApplication.ModalResponse {
+    StatusPanel.shared.close()
+    SupportPrompt.interrupted()
+    let p = dialogPanel(title, view)
+    p.center()
+    defer { p.orderOut(nil); p.contentView = nil }
+    return NSApp.runModal(for: p)
+}
+
+/// What the user typed or picked in a dialog.
+final class DialogInput: ObservableObject {
+    @Published var text = ""
+    @Published var choice = 0
+}
+
+/// The scheduled reminder: the changed files, a commit message, how long to snooze, and Commit / Snooze / Skip (also rendered by --snapshots).
+struct ReminderView: View {
+    let name: String, changes: String, choices: [String]
+    @ObservedObject var input: DialogInput
+    @FocusState private var typing: Bool
+    @Environment(\.pdTheme) private var theme
+
+    var body: some View {
+        PDSheet("\(name) has uncommitted changes", icon: "tray.full.fill", role: .turn) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(verbatim: changes).font(PDType.meta).foregroundStyle(theme.ink).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: PDRadius.quote, style: .continuous).fill(theme.soft))
+                TextField("Commit message", text: $input.text, prompt: Text("Commit message (optional)")).textFieldStyle(.roundedBorder).labelsHidden().focused($typing)
+                Picker("Snooze for:", selection: $input.choice) {
+                    ForEach(choices.indices, id: \.self) { Text(verbatim: choices[$0]).tag($0) }
+                }
+            }
+        } buttons: {
+            Button("Skip these changes") { NSApp.stopModal(withCode: .alertThirdButtonReturn) }.pdButton(tip: "No reminder until something changes again")
+            Button("Snooze") { NSApp.stopModal(withCode: .alertSecondButtonReturn) }.pdButton(tip: "Remind me again after the time above")
+            Button("Commit") { NSApp.stopModal(withCode: .alertFirstButtonReturn) }.keyboardShortcut(.defaultAction)
+                .pdButton(.filled, tip: "Commit these changes (↩)")
+        }
+        .frame(width: 340)
+        .onAppear { typing = true }
+    }
+}
+
+/// One line to type: a commit message, or hours to snooze.
+struct PromptView: View {
+    let title: String, message: String, confirm: String, fieldLabel: String, icon: PDIcon
+    @ObservedObject var input: DialogInput
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        PDSheet(title, text: message, icon: icon) {
+            TextField(fieldLabel, text: $input.text).textFieldStyle(.roundedBorder).labelsHidden().focused($typing)
+        } buttons: {
+            Button("Cancel") { NSApp.stopModal(withCode: .cancel) }.keyboardShortcut(.cancelAction).pdButton(tip: "Change nothing (Esc)")
+            Button(confirm) { NSApp.stopModal(withCode: .OK) }.keyboardShortcut(.defaultAction).pdButton(.filled, tip: "\(confirm) (↩)")
+        }
+        .frame(width: 340)
+        .onAppear { typing = true }
+    }
+}
+
+/// nil: cancelled.
+@MainActor
+func promptText(title: String, message: String, defaultValue: String, confirm: String, fieldLabel: String, icon: PDIcon) -> String? {
+    let input = DialogInput()
+    input.text = defaultValue
+    // Forceful: only a click or a menu item (Commit…, Snooze…) asks, and on macOS 14+ the front app can refuse activate() (dialog behind).
+    NSApp.activate(ignoringOtherApps: true)
+    return runDialog(title, PromptView(title: title, message: message, confirm: confirm, fieldLabel: fieldLabel, icon: icon, input: input)) == .OK ? input.text : nil
+}
+
+/// The durations the vault offers, then its next reminder time.
+func snoozeChoices(_ v: Vault) -> [SnoozeChoice] {
+    v.cfg.snoozeHours.map { h in (hoursLabel(h), { $0.addingTimeInterval(h * 3600) }) } + [(untilLabel(v.cfg), { nextDaily($0, v.cfg) })]
+}
+
+/// The scheduled reminder: shows ReminderView; auto-dismisses after an hour.
 func askMain(_ v: Vault, _ changes: String) -> (button: String, message: String, snoozeUntil: Date) {
     // AppKit must run on main; the scheduled check calls this from AppDelegate.checkQueue.
     if !Thread.isMainThread { return DispatchQueue.main.sync { askMain(v, changes) } }
-    MainActor.assumeIsolated { SupportPrompt.interrupted() }
-    let (alert, field, picker, snoozeChoices) = reminderAlert(v, changes)
+    return MainActor.assumeIsolated {
+        let choices = snoozeChoices(v), input = DialogInput()
+        // abortModal() is the documented way to end runModal() from a timer -> returns .abort
+        let timeout = Timer(timeInterval: 3600, repeats: false) { _ in MainActor.assumeIsolated { NSApplication.shared.abortModal() } }
+        RunLoop.main.add(timeout, forMode: .modalPanel)
+        NSApplication.shared.activate()
+        let response = runDialog("\(v.name) has uncommitted changes", ReminderView(name: v.name, changes: changes, choices: choices.map(\.title), input: input))
+        timeout.invalidate()
 
-    // abortModal() is the documented way to end runModal() from a timer -> returns .abort
-    let timeout = Timer(timeInterval: 3600, repeats: false) { _ in NSApplication.shared.abortModal() }
-    RunLoop.main.add(timeout, forMode: .modalPanel)
-    NSApplication.shared.activate()
-    let response = alert.runModal()
-    timeout.invalidate()
-
-    let msg = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    let until = snoozeChoices[picker.indexOfSelectedItem].until(Date())
-    switch response {
-    case .alertFirstButtonReturn: return ("Commit", msg, until)
-    case .alertSecondButtonReturn: return ("Snooze", msg, until)
-    case .alertThirdButtonReturn: return ("Skip these changes", msg, until)
-    default: return ("dismiss", msg, until) // timed out
+        let msg = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let until = choices[input.choice].until(Date())
+        switch response {
+        case .alertFirstButtonReturn: return ("Commit", msg, until)
+        case .alertSecondButtonReturn: return ("Snooze", msg, until)
+        case .alertThirdButtonReturn: return ("Skip these changes", msg, until)
+        default: return ("dismiss", msg, until) // timed out
+        }
     }
 }
 
@@ -139,17 +192,15 @@ func pushArgs(_ v: Vault) -> [String] {
     return ["push", "-q", remote, v.cfg.branch.isEmpty ? "HEAD" : "HEAD:refs/heads/\(v.cfg.branch)"]
 }
 
-/// Menu "Push": for commits a failed push (or a terminal commit) left behind.
+/// "Push": for commits a failed push (or a terminal commit) left behind.
 func pushNow(_ v: Vault) {
     do {
         try git(v, pushArgs(v))
         usageCount("pushes")
-        notify("Pushed", title: v.title)
+        notify(.pushed, v)
     } catch {
         logLine("\(v.name): push failed: \(error)")
-        noteGitFailure(v)
-        osa(["display alert (item 1 of argv) message (item 2 of argv) as warning"],
-            ["Couldn't push \(v.name)", "\(error)\n\nCheck the network and the remote, then choose Push again in the menu bar."])
+        notify(.pushFailed(noteGitFailure(v, commit: false, "\(error)"), justCommitted: false), v)
     }
 }
 
@@ -159,20 +210,21 @@ func commitAndPush(_ v: Vault, _ msg: String) -> Bool {
         let message = try commitVault(v, msg)
         usageCount("commits")
         if v.cfg.push { usageCount("pushes") }
-        notify(v.cfg.push ? "Committed and pushed: \(message)" : "Committed: \(message)", title: v.title)
+        notify(.committed(message, pushed: v.cfg.push), v)
         return true
     } catch CommitError.push(let error) {
         usageCount("commits")
         logLine("\(v.name): push failed: \(error)")
-        noteGitFailure(v)
-        osa(["display alert (item 1 of argv) message (item 2 of argv) as warning"],
-            ["\(v.name) is committed, but the push failed", "\(error)\n\nRun `git push` in \(v.path)."])
+        notify(.pushFailed(noteGitFailure(v, commit: false, error), justCommitted: true), v)
         return true
     } catch {
         logLine("\(v.name): commit failed: \(error)")
-        noteGitFailure(v)
-        osa(["display alert (item 1 of argv) message (item 2 of argv) as critical"],
-            ["Couldn't commit \(v.name)", "\(error)"])
+        notify(.commitFailed(noteGitFailure(v, commit: true, "\(error)"), message: msg), v)
         return false
     }
 }
+
+func commitWords(_ v: Vault) -> String { v.cfg.push ? "Committing and pushing…" : "Committing…" }
+
+/// What git is doing for `v` now, shown on its card (nil: nothing). Any thread.
+func setBusy(_ v: Vault, _ words: String?) { DispatchQueue.main.async { store.busy[v.cfg.id] = words } }

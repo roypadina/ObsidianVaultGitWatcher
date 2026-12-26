@@ -120,7 +120,7 @@ enum SupportPrompt {
         // Not now: a reminder, prompt or window of the app is up (or a check may open one), another vault
         // is still dirty (its reminder would cut the card short), a failure is fresh, nobody is at the desk,
         // someone is typing, holding a mouse button or in a menu, or the microphone is on (a call).
-        guard !showing, !FeedbackPrompt.showing, NSApp.modalWindow == nil, !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }),
+        guard !showing, !FeedbackPrompt.showing, NSApp.modalWindow == nil, !StatusPanel.shared.isShown, Notices.shared.isEmpty, !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }),
               (NSApp.delegate as? AppDelegate)?.checkPending != true,
               !store.statuses.values.contains(where: { $0.files > 0 || $0.unpushed > 0 }),
               now.timeIntervalSince(lastFailure) > 3600, idleSeconds() < 10, idleSeconds(.keyDown) > 2,
@@ -169,7 +169,7 @@ enum SupportPrompt {
         SupportPanel.close()
     }
 
-    /// The status menu is prebuilt: rebuild it for the mirrored answers, and keep the icon up for them.
+    /// Keep the icon up while a card shows: its answers are mirrored in the menu.
     private static func refreshMenu() { (NSApp.delegate as? AppDelegate)?.refreshDisplay() }
 
     /// Seconds since the last input (or since the last key press).
@@ -206,7 +206,12 @@ enum SupportPrompt {
 /// runScheduledCheck runs on the check queue; the bookkeeping lives on the main thread.
 func noteReminder(_ v: Vault, conflict: Bool) { DispatchQueue.main.async { SupportPrompt.reminderShown(v, conflict: conflict) } }
 /// commitAndPush / pushNow failed (any thread).
-func noteGitFailure(_ v: Vault) { usageCount("gitFailures"); DispatchQueue.main.async { SupportPrompt.failed(v) } }
+func noteGitFailure(_ v: Vault, commit: Bool, _ details: String) -> VaultFailure {
+    usageCount("gitFailures")
+    let failure = VaultFailure(ofCommit: commit, plain: plainGitError(details), details: details)
+    DispatchQueue.main.async { SupportPrompt.failed(v); store.failures[v.cfg.id] = failure }
+    return failure
+}
 
 /// One dynamic colour from a light/dark pair (plus optional Increase Contrast variants), so every Color
 /// below flips with the appearance automatically.
@@ -221,7 +226,7 @@ func dyn(light: NSColor, dark: NSColor, hcLight: NSColor? = nil, hcDark: NSColor
     })
 }
 
-/// The card's colours (MeetAlert's Theme values; this app has no theme file).
+/// The card's colours (MeetAlert's Theme values; the shared look is in Look.swift).
 enum Theme {
     /// Card base tint over .regularMaterial. Navy-ink, not neutral black.
     static let ink = dyn(light: NSColor(red: 1.00, green: 1.00, blue: 1.00, alpha: 0.45),

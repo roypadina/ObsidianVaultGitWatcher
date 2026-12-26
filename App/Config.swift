@@ -223,6 +223,9 @@ final class ConfigStore: ObservableObject {
 
     @Published var config = AppConfig() { didSet { if !reloading { scheduleSave() } } }
     @Published var statuses: [UUID: Status] = [:] // filled by AppDelegate.refreshDisplay
+    @Published var checkedAt: Date? // when the statuses were read
+    @Published var failures: [UUID: VaultFailure] = [:] // the last commit or push that failed
+    @Published var busy: [UUID: String] = [:] // what git is doing for a vault now: "Pushing…"
     @Published var loadError: String?
     @Published var selection: UUID? // the vault shown in Settings
     @Published var generation = 0 // bumped when config.json is replaced from outside
