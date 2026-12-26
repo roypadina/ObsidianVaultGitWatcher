@@ -129,8 +129,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         store.checkedAt = Date()
         store.failures = store.failures.filter { id, failure in store.statuses[id].map { !failure.isOver($0) } ?? false }
         let active = statuses.filter { $0.0.cfg.enabled }
-        // one icon for all vaults: the most urgent state wins
-        let state = ["pending", "error", "snoozed", "skipped"].first { st in active.contains { $0.1.state == st } } ?? "clean"
+        let state = Self.iconState(active)
         let files = active.filter { ["pending", "snoozed"].contains($0.1.state) }.reduce(0) { $0 + $1.1.files }
         if let button = statusItem.button {
             button.image = menuBarImage(for: state)
@@ -143,6 +142,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.isVisible = store.config.menuBarIcon == .always || ["pending", "error"].contains(state) || keepIcon
         rearmTimer()
         if refreshAgain { refreshAgain = false; refreshDisplay() }
+    }
+
+    /// One icon for all vaults: the most urgent state wins.
+    static func iconState(_ active: [(Vault, Status)]) -> String {
+        ["pending", "error", "snoozed", "skipped"].first { st in active.contains { $0.1.state == st } } ?? "clean"
     }
 
     /// Arms exactly one Timer for the earliest vault's next deadline (see

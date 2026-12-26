@@ -1,2 +1,4 @@
 build/
 dist/
+qa/.build/
+qa/Package.resolved

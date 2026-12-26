@@ -179,7 +179,10 @@ final class Notices {
     }
 }
 
+/// Where "Copy Details" writes; a test points it at its own pasteboard.
+var copyPasteboard = NSPasteboard.general
+
 func copyText(_ text: String) {
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(text, forType: .string)
+    copyPasteboard.clearContents()
+    copyPasteboard.setString(text, forType: .string)
 }
