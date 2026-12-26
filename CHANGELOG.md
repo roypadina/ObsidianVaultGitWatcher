@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A new look for the reminder, the commit and snooze prompts, About and Welcome. "Pushed", "Committed", a failed push and the banner reminder are now the app's own small cards at the top right instead of macOS notifications and alerts, with buttons such as Push Again and Commit….
 - Settings has a sidebar with General and Vaults, in the same look. The same settings as before, and the window now reopens on the page you left.
 
+### Fixed
+- The example text in the feedback form's title field is light again.
+
 ## [0.6.2] - 2026-12-25
 
 ### Fixed
