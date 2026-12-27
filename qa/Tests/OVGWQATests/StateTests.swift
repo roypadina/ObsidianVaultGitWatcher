@@ -71,11 +71,18 @@ import XCTest
         let header = renderPanel().header
         let state = store.statuses[v.cfg.id]?.state ?? "?"
         evidence("then-panel.txt", "state \(state)\nheader \(header)\ncard \(card.texts)")
-        knownBug("S-02", "a git error in fingerprint reads as clean") {
-            XCTAssertNotEqual(state, "clean")
-            XCTAssertFalse(card.texts.contains("Clean"), "\(card.texts)")
-            XCTAssertFalse(header.contains("Everything is backed up"), "\(header)")
-        }
+        XCTAssertEqual(state, "error")
+        XCTAssertFalse(card.texts.contains("Clean"), "\(card.texts)")
+        XCTAssertTrue(card.texts.contains { $0.contains("locked.md") }, "git's reason: \(card.texts)")
+        XCTAssertFalse(header.contains("Everything is backed up"), "\(header)")
+
+        // git also refuses an ignore list entry that names a file .gitignore already covers: an error, in words.
+        var beta = makeVault("Beta")
+        write(beta, ".gitignore", "local.txt\n"); write(beta, "local.txt")
+        beta = configure(beta) { $0.ignore = ["local.txt"] }
+        let other = currentStatus(beta)
+        XCTAssertEqual(other.state, "error")
+        XCTAssertTrue(other.error?.contains("ignore list") == true, other.error ?? "no error")
     }
 
     func test_S03_menuAndIconAgreeWithCard() {

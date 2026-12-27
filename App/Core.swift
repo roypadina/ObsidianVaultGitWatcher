@@ -132,20 +132,19 @@ func addArgs(_ v: Vault) -> [String] {
 /// Tree hash the commit action would commit right now; nil if nothing to commit (or on
 /// any git error — this is a long-running daemon now, a transient git hiccup should
 /// skip a cycle, not take the whole app down).
-func fingerprint(_ v: Vault) -> String? {
+func fingerprint(_ v: Vault) -> String? { try? pendingTree(v) }
+
+/// The same, with git's error: a vault git can't read is not a clean one.
+func pendingTree(_ v: Vault) throws -> String? {
     let tmpDir = NSTemporaryDirectory() + UUID().uuidString
     try? FileManager.default.createDirectory(atPath: tmpDir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(atPath: tmpDir) }
     let extraEnv = ["GIT_INDEX_FILE": tmpDir + "/index"]
-    do {
-        try git(v, ["read-tree", "HEAD"], extraEnv: extraEnv)
-        try git(v, addArgs(v), extraEnv: extraEnv)
-        let tree = try git(v, ["write-tree"], extraEnv: extraEnv)
-        let head = try git(v, ["rev-parse", "HEAD^{tree}"])
-        return tree == head ? nil : tree
-    } catch {
-        return nil
-    }
+    try git(v, ["read-tree", "HEAD"], extraEnv: extraEnv)
+    try git(v, addArgs(v), extraEnv: extraEnv)
+    let tree = try git(v, ["write-tree"], extraEnv: extraEnv)
+    let head = try git(v, ["rev-parse", "HEAD^{tree}"])
+    return tree == head ? nil : tree
 }
 
 func statusLines(_ v: Vault) -> [String] {
@@ -329,6 +328,7 @@ func plainGitError(_ raw: String) -> String {
             return "The remote refused the sign-in. Check your SSH key or saved password."
         }
     }
+    if has("are ignored by one of your .gitignore files") { return "A path in this vault's ignore list is also in .gitignore, and git refuses that. Remove it from the ignore list in Vault Settings." }
     if let denied = lines.first(where: { $0.lowercased().contains("permission denied") }) { return "Git isn't allowed to open a file it needs. \(denied)" }
     if has("no upstream branch", "no configured push destination", "does not match any", "src refspec") { return "This branch has no remote branch yet. Set the remote and branch in Vault Settings." }
     if has("index.lock", "cannot lock ref") { return "Another git command is using this vault. Try again in a moment." }
@@ -384,7 +384,8 @@ private func classify(_ v: Vault) -> Status {
     }
     guard (try? git(v, ["rev-parse", "-q", "--verify", "HEAD"])) != nil else { return Status(state: "error", error: "No commits yet") }
     let s = loadState(v)
-    let fp = fingerprint(v)
+    let fp: String?
+    do { fp = try pendingTree(v) } catch { return Status(state: "error", error: plainGitError("\(error)")) }
     let now = Date()
     let unpushed = v.cfg.push ? unpushedCount(v) : 0
     guard let fp else {

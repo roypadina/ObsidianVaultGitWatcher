@@ -47,12 +47,13 @@ What the card, the menu and the icon say about a vault.
 - Discriminates: nine different repository shapes plus a two-vault list — a mixed-up state, count or card shows the wrong words.
 - Evidence: Core.swift `classify`, `currentStatus`; Panel.swift `VaultLook`, `VaultCard.buttons`.
 
-#### S-02 | P0 | it | XFAIL-S | A vault git cannot read is never shown as clean or backed up
+#### S-02 | P0 | it | GUARD | A vault git cannot read is never shown as clean or backed up
 - Given: a vault with a new file that has mode 000, so `git add` fails.
 - When: it is refreshed.
 - Then: the state is not "clean", the card does not say Clean and the header does not say "backed up".
-- Today: `fingerprint` returns nil on any git error and nil means clean.
-- Evidence: Core.swift `fingerprint` (the catch), `classify` (`guard let fp`).
+- And: an ignore list entry that names a gitignored file (git refuses the add) reads as an error in words, not as clean.
+- Was: `fingerprint` returned nil on any git error and nil meant clean; the status now asks `pendingTree`, which throws, and shows git's reason.
+- Evidence: Core.swift `pendingTree`, `classify`.
 
 #### S-03 | P0 | it | XFAIL-S | The menu title and the menu bar icon say what the card says
 - Given: (a) a clean vault with push on and no upstream; (b) a vault with 2 uncommitted files and 1 unpushed commit.
