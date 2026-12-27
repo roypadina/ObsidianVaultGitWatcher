@@ -213,6 +213,46 @@ The git work itself: nothing lost, nothing forced, true reasons.
 - Was: passed to git as is, which aborted; `commitVault` now treats a message of only spaces as empty.
 - Evidence: AppDelegate.swift `commit(_:)`; Dialogs.swift `commitVault` (`msg.isEmpty`), `askMain` (trim).
 
+#### G-08 | P0 | it | GUARD | A push that stops moving is stopped, a slow one is not
+- Given: (a) a server that takes the objects and never answers; (b) the same during Commit & Push; (c) an upload slowed to about three times the limit; (d) a server that keeps printing for longer than the limit; (e) a server that refuses after git printed progress.
+- When: each is pushed with a 2 s limit on time without progress.
+- Then: (a, b) the push ends with "no progress", no process or lock is left (git itself leaves its temporary incoming folder on the server after any signal), the commits stay unpushed, Push Again works; (c, d) the push succeeds; (e) the reason is the server's, without progress lines.
+- Was: a push had no limit; the card showed "Pushing…" for ever.
+- Discriminates: a silent server against a slow but moving one.
+- Evidence: Dialogs.swift `pushVault`; Core.swift `git` (`stallLimit`).
+
+#### G-08b | P0 | it | GUARD | Commit & Push keeps the commit when the push sticks
+- Given: as G-08.
+- Then: the commit is there, unpushed, nothing left to commit, no lock.
+
+#### G-08c | P0 | it | GUARD | A slow upload that keeps moving succeeds
+- Given: as G-08.
+- Then: it lands, though it takes over twice the limit.
+
+#### G-08d | P0 | it | GUARD | A server that keeps printing is not cut off
+- Given: as G-08.
+- Then: it lands.
+
+#### G-08e | P0 | it | GUARD | Progress lines are not the reason
+- Given: as G-08.
+- Then: the refusal is the server's own words.
+
+#### G-09 | P0 | it | GUARD | Nothing is pushed while a merge, rebase, cherry-pick or revert is running
+- Given: a vault that pushes to origin/main by name, with an unpushed commit and each operation stopped on a conflict; a cherry-pick of two commits resolved through Commit & Push; a failing check command.
+- When: the card's button, the menu item, the notice's Push Again and Commit & Push run.
+- Then: the remote, HEAD, index and files are unchanged, the message says what to do, and after `--abort` the old refusal is gone and a plain push works.
+- Was: a rebase pushed its half-replayed history.
+- Discriminates: pushing by name is accepted by git from a detached HEAD, so only the app's check stops it.
+- Evidence: Dialogs.swift `pushVault`; Core.swift `unfinishedOperation`.
+
+#### G-09b | P0 | it | GUARD | A cherry-pick still running after a commit is not pushed
+- Given: as G-09.
+- Then: the commit lands, the remote does not move.
+
+#### G-09c | P0 | it | GUARD | A failing check refuses the push
+- Given: as G-09.
+- Then: the remote does not move and git's reason is shown.
+
 ## 3. Harness
 
 Rules for every test:

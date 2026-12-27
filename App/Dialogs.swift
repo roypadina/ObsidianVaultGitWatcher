@@ -187,7 +187,7 @@ func commitVault(_ v: Vault, _ msg: String, now: Date = Date()) throws -> String
         throw CommitError.commit("\(error)")
     }
     if v.cfg.push {
-        do { try git(v, pushArgs(v)) } catch { throw CommitError.push("\(error)") }
+        do { try pushVault(v) } catch { throw CommitError.push("\(error)") }
     }
     return message
 }
@@ -207,17 +207,27 @@ func expandTemplate(_ template: String, _ v: Vault, files: Int, now: Date = Date
     return out.isEmpty ? "Vault update \(date)" : out
 }
 
+/// How long a push may go without a sign of progress before it is stopped (a test shortens it).
+var pushStallLimit: TimeInterval = 300
+
 /// `git push`, or to the vault's own remote/branch when set.
 func pushArgs(_ v: Vault) -> [String] {
-    if v.cfg.remote.isEmpty && v.cfg.branch.isEmpty { return ["push", "-q"] }
+    if v.cfg.remote.isEmpty && v.cfg.branch.isEmpty { return ["push", "--progress"] }
     let remote = v.cfg.remote.isEmpty ? upstreamRemote(v) : v.cfg.remote
-    return ["push", "-q", remote, v.cfg.branch.isEmpty ? "HEAD" : "HEAD:refs/heads/\(v.cfg.branch)"]
+    return ["push", "--progress", remote, v.cfg.branch.isEmpty ? "HEAD" : "HEAD:refs/heads/\(v.cfg.branch)"]
+}
+
+/// Every push goes through here: refused in the middle of a git operation, stopped when it no longer moves.
+func pushVault(_ v: Vault) throws {
+    if let refusal = try unfinishedOperation(v)?.pushRefusal { throw GitError.failed(refusal) }
+    // git-lfs draws no progress into a file unless told to
+    try git(v, pushArgs(v), extraEnv: ["GIT_LFS_FORCE_PROGRESS": "1"], stallLimit: pushStallLimit)
 }
 
 /// "Push": for commits a failed push (or a terminal commit) left behind.
 func pushNow(_ v: Vault) {
     do {
-        try git(v, pushArgs(v))
+        try pushVault(v)
         usageCount("pushes")
         noteGitSuccess(v)
         notify(.pushed, v)

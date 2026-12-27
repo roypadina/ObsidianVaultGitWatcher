@@ -217,7 +217,7 @@ func selftest() {
     precondition(lone.state == "clean" && lone.noRemoteBranch && lone.lastPush == nil && lone.lastCommit != nil, "no remote branch: clean, but it says so")
     s1.config.vaults[0].remote = "origin"
     s1.config.vaults[0].branch = "other"
-    precondition(pushArgs(vault(idA)) == ["push", "-q", "origin", "HEAD:refs/heads/other"])
+    precondition(pushArgs(vault(idA)) == ["push", "--progress", "origin", "HEAD:refs/heads/other"])
     try! git(vault(idA), pushArgs(vault(idA)))
     precondition(unpushedCount(vault(idA)) == 0, "pushed to the configured remote/branch")
     s1.config.vaults[0].remote = "nope"

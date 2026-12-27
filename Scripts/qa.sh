@@ -23,7 +23,7 @@ run_tests() {   # $1 = tier, $2 = filter (may be empty); output goes to the log.
         # The tests run git and the app's code: a throwaway home and config, no git config of this Mac, no prompts, 2-minute limit.
         export HOME="$QA_SANDBOX/home" CFFIXED_USER_HOME="$QA_SANDBOX/home" OBSIDIAN_VAULT_GIT_WATCHER_CONFIG="$QA_SANDBOX/config/config.json"
         export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
-        perl -e 'alarm 120; exec @ARGV' swift test --skip-build --parallel --num-workers "${QA_WORKERS:-4}" ${2:+--filter "$2"}
+        perl -e 'alarm 120; exec @ARGV' swift test --skip-build --parallel --num-workers "${QA_WORKERS:-8}" ${2:+--filter "$2"}
     )
 }
 build_app() {   # Compile the WHOLE app, compile-only: ad-hoc signed, never installed or launched.

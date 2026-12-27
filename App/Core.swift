@@ -86,8 +86,9 @@ func gitExecutable() throws -> String {
     return found
 }
 
+/// `stallLimit`: for a command that may hang on the network (with `--progress`): it is stopped once it has printed nothing for that long.
 @discardableResult
-func git(_ v: Vault, _ args: [String], extraEnv: [String: String]? = nil) throws -> String {
+func git(_ v: Vault, _ args: [String], extraEnv: [String: String]? = nil, stallLimit: TimeInterval? = nil) throws -> String {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: try gitExecutable())
     p.arguments = ["-C", v.path] + args
@@ -104,12 +105,28 @@ func git(_ v: Vault, _ args: [String], extraEnv: [String: String]? = nil) throws
     let errFile = try FileHandle(forWritingTo: URL(fileURLWithPath: errPath))
     defer { try? errFile.close() }
     let outPipe = Pipe()
-    p.standardOutput = outPipe; p.standardError = errFile
+    // a watched command's output all goes to the file that is watched
+    p.standardError = errFile
+    if stallLimit == nil { p.standardOutput = outPipe } else { p.standardOutput = errFile }
+    let ended = DispatchSemaphore(value: 0)
+    p.terminationHandler = { _ in ended.signal() }
     try p.run()
-    let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "" // before wait: a full pipe would block git
+    var out = "", stalled = false
+    if let stallLimit {
+        stalled = !waitWhilePrinting(p, ended, errPath, stallLimit)
+    } else {
+        out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "" // before wait: a full pipe would block git
+    }
     p.waitUntilExit()
-    if p.terminationStatus != 0 {
-        let err = String(decoding: FileManager.default.contents(atPath: errPath) ?? Data(), as: UTF8.self)
+    if stalled || p.terminationStatus != 0 {
+        var err = String(decoding: FileManager.default.contents(atPath: errPath) ?? Data(), as: UTF8.self)
+        if let stallLimit {
+            err = withoutProgress(err)
+            if stalled {
+                let time = stallLimit >= 120 ? "\(Int(stallLimit / 60)) minutes" : "\(Int(stallLimit)) seconds"
+                throw GitError.failed("\(stallWords) for \(time), so it was stopped. Your commits are safe on this Mac. Check the network, then push again.\n\(err)")
+            }
+        }
         var shown = args
         if let i = shown.firstIndex(of: "-m"), i + 1 < shown.count { shown[i + 1] = "…" } // the user's words must not be read as git's
         // git says some failures on stdout ("nothing to commit"); stderr last, its last line is the usual reason
@@ -117,6 +134,37 @@ func git(_ v: Vault, _ args: [String], extraEnv: [String: String]? = nil) throws
         throw GitError.failed("git \(shown.joined(separator: " ")): \(said)")
     }
     return out.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+let stallWords = "The push made no progress"
+
+/// Waits for `p`. False: `output` did not grow for `limit` seconds (time asleep not counted), so `p` and all it started was stopped.
+private func waitWhilePrinting(_ p: Process, _ ended: DispatchSemaphore, _ output: String, _ limit: TimeInterval) -> Bool {
+    var size = 0, moved = ProcessInfo.processInfo.systemUptime
+    while ended.wait(timeout: .now() + 0.2) == .timedOut {
+        let now = (try? FileManager.default.attributesOfItem(atPath: output)[.size] as? Int) ?? size
+        if now != size {
+            (size, moved) = (now, ProcessInfo.processInfo.systemUptime)
+        } else if ProcessInfo.processInfo.systemUptime - moved > limit {
+            // Process starts git in its own process group: ssh, hooks and pack-objects go with it. Ask first: git then removes
+            // its lock files and the server its half-received objects.
+            let group = -p.processIdentifier
+            kill(group, SIGTERM)
+            for _ in 0..<50 where kill(group, 0) == 0 { usleep(100_000) }
+            kill(group, SIGKILL)
+            return false
+        }
+    }
+    return true
+}
+
+/// git's output without the meters `--progress` draws: they are not its reason.
+func withoutProgress(_ text: String) -> String {
+    let meter = #"^(remote: )?((Enumerating|Counting|Compressing|Writing|Receiving|Unpacking|Checking) objects:|Resolving deltas:|Delta compression using|Total [0-9])"#
+    return text.split(separator: "\n").compactMap { line -> String? in
+        let last = line.split(separator: "\r").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        return last.isEmpty || last.range(of: meter, options: .regularExpression) != nil ? nil : last
+    }.joined(separator: "\n")
 }
 
 /// git's words when there is no upstream to name.
@@ -313,14 +361,34 @@ enum RepoState: String {
         case .detached: return "Commits made now are on no branch. Switch back to your branch in a terminal (git switch <branch>)."
         }
     }
+
+    /// Why nothing is pushed in the middle of it; nil: it does not stop a push.
+    var pushRefusal: String? {
+        let what: String, command: String
+        switch self {
+        case .merge: (what, command) = ("A merge", "merge --abort")
+        case .rebase: (what, command) = ("A rebase", "rebase --continue or --abort")
+        case .cherryPick: (what, command) = ("A cherry-pick", "cherry-pick --abort")
+        case .revert: (what, command) = ("A revert", "revert --abort")
+        case .detached: return nil
+        }
+        return "\(what) is in progress\(nothingPushed) Finish it or abort it in a terminal (git \(command)), then push again."
+    }
 }
+
+let nothingPushed = ", so nothing was pushed."
 
 /// The merge, rebase, cherry-pick or revert left unfinished, if any. A rebase first: it can leave the other marks while it runs.
 func unfinishedOperation(_ v: Vault) throws -> RepoState? {
-    let marks: [(file: String, state: RepoState)] = [("rebase-merge", .rebase), ("rebase-apply", .rebase), ("MERGE_HEAD", .merge), ("CHERRY_PICK_HEAD", .cherryPick), ("REVERT_HEAD", .revert)]
+    let marks: [(file: String, state: RepoState)] = [("rebase-merge", .rebase), ("rebase-apply", .rebase), ("MERGE_HEAD", .merge), ("CHERRY_PICK_HEAD", .cherryPick), ("REVERT_HEAD", .revert), ("sequencer/todo", .cherryPick)]
     // relative to the vault, or absolute (a linked worktree, where .git is a file)
     let paths = try git(v, ["rev-parse"] + marks.flatMap { ["--git-path", $0.file] }).split(separator: "\n").map(String.init)
-    return zip(paths, marks).first { path, _ in FileManager.default.fileExists(atPath: path.hasPrefix("/") ? path : v.path + "/" + path) }?.1.state
+    for (path, mark) in zip(paths.map { $0.hasPrefix("/") ? $0 : v.path + "/" + $0 }, marks) where FileManager.default.fileExists(atPath: path) {
+        // a sequence of picks or reverts between two of them: only its list says which
+        if mark.file == "sequencer/todo", (try? String(contentsOfFile: path, encoding: .utf8))?.hasPrefix("revert") == true { return .revert }
+        return mark.state
+    }
+    return nil
 }
 
 // MARK: - live status classification (menu bar + Settings)
@@ -350,6 +418,8 @@ struct VaultFailure {
     func isOver(_ s: Status) -> Bool {
         guard s.checked > at else { return false }
         if s.unusable { return true } // that is the newer problem, and the one to show
+        // refused for an operation: over with the operation
+        if details.contains(nothingPushed) { return (s.operation == nil || s.operation == .detached) && (s.state != "error" || s.unpushed > 0) }
         // "error" with nothing unpushed: git can't read the vault, so its counts say nothing. No remote branch: the unpushed count is unknown.
         return ofCommit ? s.files == 0 && (s.state != "error" || s.unpushed > 0) : s.state != "error" && s.unpushed == 0 && !s.noRemoteBranch
     }
@@ -360,7 +430,8 @@ func plainGitError(_ raw: String) -> String {
     let t = raw.lowercased()
     func has(_ words: String...) -> Bool { words.contains { t.contains($0) } }
     // our own refusals are already plain words, and they name a file: its name must not be read as an error
-    if has("git not found") || raw.hasPrefix(conflictRefusal) || raw.hasPrefix(rebaseRefusal) { return raw }
+    if has("git not found") || raw.hasPrefix(conflictRefusal) || raw.hasPrefix(rebaseRefusal) || raw.hasPrefix("A ") && raw.contains(nothingPushed) { return raw }
+    if raw.hasPrefix(stallWords) { return String(raw.prefix { $0 != "\n" }) } // the rest is git's output, for Copy Details
     // first: git prints this with file names around it
     if has("nothing to commit", "nothing added to commit", "no changes added to commit") { return "There is nothing to commit." }
     // each line without the "git …: " that git() puts before the first one
