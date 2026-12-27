@@ -89,11 +89,11 @@ What a press does, when it is offered, and what is said after it.
 - Today: all are offered while busy; a commit message typed there is dropped by `run`'s guard, and a snooze or skip is overwritten when the commit saves its state.
 - Evidence: AppDelegate.swift `vaultMenu`, `run`, `skip`; Commands.swift `cliCommit`; Panel.swift `VaultCard` (`busy`, `s.state != "skipped"`).
 
-#### A-03 | P0 | it | XFAIL-S | A failure stays exactly as long as its problem and never hides a newer one
+#### A-03 | P0 | it | GUARD | A failure stays exactly as long as its problem and never hides a newer one
 - Given: (a) a push to a not yet existing remote branch, refused by the remote; (b) a commit refused by a hook, the files then committed in a terminal, not pushed; (c) a refused commit, then a successful retry, then a new edit; (d) a failed push, then the vault folder is removed.
 - When: each vault is refreshed and its card is read.
 - Then: (a) the failure is still on the card; (b) and (c) no "commit failed" reason remains; (d) the card says "Folder not found" and offers Vault Settings…, not Push Again.
-- Today: (a) unknown unpushed count reads 0 and drops it; (b) state "error" keeps it; (c) nothing clears it on success and new files keep it; (d) the old failure text replaces the problem.
+- Was: (a) an unknown unpushed count read 0 and dropped it, (b) state "error" kept it, (c) nothing cleared it on success, (d) the old failure text replaced the problem; `isOver` and the success path now tie it to its problem.
 - Discriminates: the remote branch, unpushed count, new edit and missing folder each set one case apart.
 - Evidence: Core.swift `VaultFailure.isOver`; Panel.swift `VaultLook.init` (`if let failure`); SupportPrompt.swift `noteGitFailure`.
 

@@ -219,6 +219,7 @@ func pushNow(_ v: Vault) {
     do {
         try git(v, pushArgs(v))
         usageCount("pushes")
+        noteGitSuccess(v)
         notify(.pushed, v)
     } catch {
         logLine("\(v.name): push failed: \(error)")
@@ -232,6 +233,7 @@ func commitAndPush(_ v: Vault, _ msg: String) -> Bool {
         let message = try commitVault(v, msg)
         usageCount("commits")
         if v.cfg.push { usageCount("pushes") }
+        noteGitSuccess(v)
         notify(.committed(message, pushed: v.cfg.push), v)
         return true
     } catch CommitError.push(let error) {

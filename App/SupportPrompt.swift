@@ -205,6 +205,8 @@ enum SupportPrompt {
 
 /// runScheduledCheck runs on the check queue; the bookkeeping lives on the main thread.
 func noteReminder(_ v: Vault, conflict: Bool) { DispatchQueue.main.async { SupportPrompt.reminderShown(v, conflict: conflict) } }
+/// commitAndPush / pushNow worked: what failed before is over (any thread).
+func noteGitSuccess(_ v: Vault) { DispatchQueue.main.async { store.failures[v.cfg.id] = nil } }
 /// commitAndPush / pushNow failed (any thread).
 func noteGitFailure(_ v: Vault, commit: Bool, _ details: String) -> VaultFailure {
     usageCount("gitFailures")

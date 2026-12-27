@@ -187,18 +187,10 @@ import XCTest
         }
         evidence("then-cards.txt", log.joined(separator: "\n"))
 
-        knownBug("A-03", "an unknown unpushed count drops the push failure") {
-            XCTAssertTrue(a.kept && a.card.texts.contains(a.plain), "\(a.card.texts)")
-        }
-        knownBug("A-03", "a commit failure stays while commits are unpushed") {
-            XCTAssertFalse(b.kept || b.card.texts.contains(b.plain), "\(b.card.texts)")
-        }
-        knownBug("A-03", "a commit failure stays after a commit that worked") {
-            XCTAssertFalse(c.kept || c.card.texts.contains(c.plain), "\(c.card.texts)")
-        }
-        knownBug("A-03", "the old push failure hides that the folder is gone") {
-            XCTAssertTrue(d.card.texts.contains("Folder not found"), "\(d.card.texts)")
-            XCTAssertTrue(d.card.buttons.contains("Vault Settings…") && !d.card.buttons.contains("Push Again"), "\(d.card.buttons)")
-        }
+        XCTAssertTrue(a.kept && a.card.texts.contains(a.plain), "\(a.card.texts)")
+        XCTAssertFalse(b.kept || b.card.texts.contains(b.plain), "\(b.card.texts)")
+        XCTAssertFalse(c.kept || c.card.texts.contains(c.plain), "\(c.card.texts)")
+        XCTAssertTrue(d.card.texts.contains("Folder not found"), "\(d.card.texts)")
+        XCTAssertTrue(d.card.buttons.contains("Vault Settings…") && !d.card.buttons.contains("Push Again"), "\(d.card.buttons)")
     }
 }

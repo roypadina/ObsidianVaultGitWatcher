@@ -282,19 +282,25 @@ struct Status {
     /// It should push, but there is nothing to compare with: no upstream, or a remote branch git doesn't know yet.
     var noRemoteBranch = false
     var operation: RepoState? // unfinished merge, rebase, …, or a detached HEAD
+    var unusable = false // the folder is gone or is no repository
     var lastCommit: Date?
     var lastPush: Date? // the last push from this Mac; nil when git has no record of one
     var checked = Date() // when git was asked
 }
 
-/// A commit or push that failed, until it works or git says the changes are gone.
+/// A commit or push that failed, until it works or its problem is gone.
 struct VaultFailure {
     var ofCommit: Bool // else the push
     var plain: String
     var details: String // git's own words
     var at = Date()
 
-    func isOver(_ s: Status) -> Bool { s.checked > at && s.state != "error" && (ofCommit ? s.files == 0 : s.unpushed == 0) }
+    func isOver(_ s: Status) -> Bool {
+        guard s.checked > at else { return false }
+        if s.unusable { return true } // that is the newer problem, and the one to show
+        // "error" with nothing unpushed: git can't read the vault, so its counts say nothing. No remote branch: the unpushed count is unknown.
+        return ofCommit ? s.files == 0 && (s.state != "error" || s.unpushed > 0) : s.state != "error" && s.unpushed == 0 && !s.noRemoteBranch
+    }
 }
 
 /// Git's error in plain words, with what to do; its own last line when it is none of these.
@@ -380,7 +386,7 @@ func currentStatus(_ v: Vault) -> Status {
 private func classify(_ v: Vault) -> Status {
     guard v.cfg.enabled else { return Status(state: "disabled") }
     if let problem = vaultFolderProblem(v.path, requireRemote: false) {
-        return Status(state: "error", error: problem.components(separatedBy: ". ")[0])
+        return Status(state: "error", error: problem.components(separatedBy: ". ")[0], unusable: true)
     }
     guard (try? git(v, ["rev-parse", "-q", "--verify", "HEAD"])) != nil else { return Status(state: "error", error: "No commits yet") }
     let s = loadState(v)
