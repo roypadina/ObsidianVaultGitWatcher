@@ -222,23 +222,39 @@ import XCTest
         commitByHand(gamma, "a.md")
         app.push(gamma); settle()
 
-        let shown = [alpha, beta, gamma].map { v -> String in
+        let delta = makeVault("Delta")
+        clientHook(delta, "pre-push", "echo 'QA-PUSH-HOOK connection timed out' >&2\nexit 1")
+        commitByHand(delta, "a.md")
+        app.push(delta); settle()
+
+        let epsilon = makeVault("Epsilon")
+        write(epsilon, "locked.md")
+        let locked = dir(epsilon).appendingPathComponent("locked.md").path
+        XCTAssertNoThrow(try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked))
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: locked) }
+        commit(epsilon, "QA locked")
+
+        let zeta = makeVault("Zeta")
+        clientHook(zeta, "pre-commit", "echo 'QA-SLOW the check timed out' >&2\nexit 1")
+        write(zeta, "a.md")
+        commit(zeta, "QA slow")
+
+        let all = [alpha, beta, gamma, delta, epsilon, zeta]
+        let shown = all.map { v -> String in
             guard let plain = failure(v)?.plain else { XCTFail("HARNESS: \(v.name): nothing failed"); return "" }
             return plain
         }
-        evidence("then-reasons.txt", zip(["nothing to commit", "a hook refused", "the server refused"], zip(shown, [alpha, beta, gamma]))
+        evidence("then-reasons.txt", zip(["nothing to commit", "a hook refused", "the server refused", "a pre-push hook refused", "a locked file", "a hook that timed out"], zip(shown, all))
             .map { "\($0): shown \($1.0)\n  git: \(failure($1.1)?.details ?? "")" }.joined(separator: "\n"))
 
-        knownBug("G-02", "git says it on stdout, only the command line is shown") {
-            XCTAssertEqual(shown[0], "There is nothing to commit.")
-        }
-        knownBug("G-02", "words of the commit message are read as the error") {
-            XCTAssertTrue(shown[1].contains("QA-HOOK-REASON"), shown[1])
-            XCTAssertFalse(shown[1].contains("can't be reached"), shown[1])
-        }
-        knownBug("G-02", "a refused push shows only git's last line") {
-            XCTAssertTrue(shown[2].contains("QA-SERVER-REASON") || shown[2].contains("declined"), shown[2])
-        }
+        XCTAssertEqual(shown[0], "There is nothing to commit.")
+        XCTAssertTrue(shown[1].contains("QA-HOOK-REASON"), shown[1])
+        XCTAssertFalse(shown[1].contains("can't be reached"), shown[1])
+        XCTAssertEqual(shown[2], "The remote refused the push: QA-SERVER-REASON.")
+        XCTAssertEqual(shown[3], "QA-PUSH-HOOK connection timed out")
+        XCTAssertTrue(shown[4].contains("locked.md") && shown[4].lowercased().contains("permission denied"), shown[4])
+        XCTAssertFalse(shown[4].contains("sign-in"), shown[4])
+        XCTAssertTrue(shown[5].contains("QA-SLOW"), shown[5])
     }
 
     func test_G03_aLoudHookDoesNotHangTheCommit() {
@@ -251,11 +267,18 @@ import XCTest
         commit(v, "QA loud")
         let seconds = Date().timeIntervalSince(start)
         evidence("then-commit.txt", String(format: "%.1f s; last commit %@; remote %@; failure %@", seconds, subject(v), remoteSubject(v), String((failure(v)?.plain ?? "none").prefix(200))))
-        knownBug("G-03", "stdout is read to the end before stderr, a full pipe blocks the hook") {
-            XCTAssertLessThan(seconds, 5)
-            XCTAssertEqual(subject(v), "QA loud")
-            XCTAssertEqual(remoteSubject(v), "QA loud")
-        }
+        XCTAssertLessThan(seconds, 5)
+        XCTAssertEqual(subject(v), "QA loud")
+        XCTAssertEqual(remoteSubject(v), "QA loud")
+
+        // A job the hook leaves running keeps git's stderr open: nothing may wait for it.
+        let background = makeVault("Beta")
+        clientHook(background, "pre-commit", "sleep 8 &")
+        write(background, "a.md")
+        let again = Date()
+        commit(background, "QA background")
+        XCTAssertLessThan(Date().timeIntervalSince(again), 5, "waited for the hook's background job")
+        XCTAssertEqual(remoteSubject(background), "QA background")
     }
 
     func test_G04_conflictMarkersAreNeverCommittedOrPushed() {
@@ -292,9 +315,7 @@ import XCTest
         commit(v, "   ")
         let landed = head(v) != start
         evidence("then-commit.txt", "committed \(landed); last commit \(subject(v)); failure \(failure(v)?.details ?? "none")")
-        knownBug("G-05", "a message of spaces is passed to git, which aborts") {
-            XCTAssertTrue(landed)
-            XCTAssertTrue(subject(v).hasPrefix("Vault update "), subject(v))
-        }
+        XCTAssertTrue(landed)
+        XCTAssertTrue(subject(v).hasPrefix("Vault update "), subject(v))
     }
 }

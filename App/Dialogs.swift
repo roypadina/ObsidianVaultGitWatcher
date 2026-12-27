@@ -178,7 +178,7 @@ private func hasConflictMarkers(_ path: String) -> Bool {
 /// Stage (the vault's stage mode and ignore list), commit, push if the vault pushes.
 /// An empty `msg` uses the vault's message template. Returns the commit message.
 func commitVault(_ v: Vault, _ msg: String, now: Date = Date()) throws -> String {
-    let message = msg.isEmpty ? expandTemplate(v.cfg.commitMessage, v, files: statusLines(v).count, now: now) : msg
+    let message = msg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? expandTemplate(v.cfg.commitMessage, v, files: statusLines(v).count, now: now) : msg
     do {
         try refuseUnfinished(v)
         try git(v, addArgs(v))

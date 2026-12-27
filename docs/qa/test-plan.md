@@ -107,18 +107,20 @@ The git work itself: nothing lost, nothing forced, true reasons.
 - Discriminates: a second clone moves the remote — a forced push would replace its tip.
 - Evidence: Dialogs.swift `commitVault`, `pushArgs`, `commitAndPush`.
 
-#### G-02 | P0 | it | XFAIL-S | The reason shown is git's real reason
+#### G-02 | P0 | it | GUARD | The reason shown is git's real reason
 - Given: (a) a clean vault; (b) a pre-commit hook printing `QA-HOOK-REASON` and refusing, commit message "notes: timed out"; (c) a remote pre-receive hook printing `QA-SERVER-REASON` and refusing.
 - When: commit (a, b) or push (c) fails.
 - Then: (a) "There is nothing to commit."; (b) names `QA-HOOK-REASON`, not "can't be reached"; (c) names the remote's refusal (the hook's line, or "declined"), not only "failed to push some refs".
-- Today: (a) only the command line, because git says it on stdout; (b) words in the commit message are matched as the error; (c) the last stderr line.
+- And: (d) a refusing pre-push hook, (e) a mode 000 file and (f) a pre-commit hook saying "timed out" show their own reason, never "refused the sign-in".
+- Was: (a) only the command line, (b) words of the commit message matched as the error, (c) the last stderr line; git's stdout is now read too, the message is left out of the command and the remote's words are shown.
 - Evidence: Core.swift `git` (stderr only, args in the message), `plainGitError`.
 
-#### G-03 | P1 | it | XFAIL-S | A hook that prints a lot does not hang the commit
+#### G-03 | P1 | it | GUARD | A hook that prints a lot does not hang the commit
 - Given: a pre-commit hook writing 200,000 bytes to stderr and exiting 0. If nobody reads them it gives up after 10 s, also with exit 0 (perl: unblock SIGALRM, which arrives blocked from the app's GCD thread, and `_exit(0)` on it): after a killed hook git writes its own error into the same full pipe and hangs for ever.
 - When: the vault commits and pushes.
 - Then: it succeeds in under 5 s and the commit is on the remote.
-- Today: git's stdout is read to the end first, the full stderr pipe blocks the hook (for ever without the self-kill).
+- And: a hook that leaves a background job running (`sleep 8 &`) does not make the commit wait for it.
+- Was: git's stdout was read to the end first and the full stderr pipe blocked the hook; stderr now goes to a temporary file.
 - Evidence: Core.swift `git` (read order).
 
 #### G-04 | P0 | it | GUARD | Unresolved conflict markers are never committed or pushed
@@ -178,11 +180,11 @@ The git work itself: nothing lost, nothing forced, true reasons.
 - Discriminates: searching every changed file, or refusing on detached, fails it.
 - Evidence: Dialogs.swift `refuseUnfinished`; Core.swift `unfinishedOperation`.
 
-#### G-05 | P2 | it | XFAIL-S | A message of only spaces uses the vault's template
+#### G-05 | P2 | it | GUARD | A message of only spaces uses the vault's template
 - Given: a vault with a change.
 - When: it commits with the message "   ".
 - Then: the commit lands with the template message.
-- Today: passed to git as is, which aborts on an empty message; the reminder dialog trims, the Commit… dialog does not.
+- Was: passed to git as is, which aborted; `commitVault` now treats a message of only spaces as empty.
 - Evidence: AppDelegate.swift `commit(_:)`; Dialogs.swift `commitVault` (`msg.isEmpty`), `askMain` (trim).
 
 ## 3. Harness

@@ -96,14 +96,25 @@ func git(_ v: Vault, _ args: [String], extraEnv: [String: String]? = nil) throws
         for (k, v) in extraEnv { e[k] = v }
         p.environment = e
     }
-    let outPipe = Pipe(); let errPipe = Pipe()
-    p.standardOutput = outPipe; p.standardError = errPipe
+    // stderr goes to a file: a pipe read only afterwards fills up and blocks a loud hook, and one that a hook's
+    // background job (or ssh's connection sharing) keeps open never ends.
+    let errPath = NSTemporaryDirectory() + "ovgw-stderr-" + UUID().uuidString
+    FileManager.default.createFile(atPath: errPath, contents: nil, attributes: [.posixPermissions: 0o600])
+    defer { try? FileManager.default.removeItem(atPath: errPath) }
+    let errFile = try FileHandle(forWritingTo: URL(fileURLWithPath: errPath))
+    defer { try? errFile.close() }
+    let outPipe = Pipe()
+    p.standardOutput = outPipe; p.standardError = errFile
     try p.run()
     let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "" // before wait: a full pipe would block git
     p.waitUntilExit()
     if p.terminationStatus != 0 {
-        let err = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        throw GitError.failed("git \(args.joined(separator: " ")): \(err.trimmingCharacters(in: .whitespacesAndNewlines))")
+        let err = String(decoding: FileManager.default.contents(atPath: errPath) ?? Data(), as: UTF8.self)
+        var shown = args
+        if let i = shown.firstIndex(of: "-m"), i + 1 < shown.count { shown[i + 1] = "…" } // the user's words must not be read as git's
+        // git says some failures on stdout ("nothing to commit"); stderr last, its last line is the usual reason
+        let said = [out, err].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n")
+        throw GitError.failed("git \(shown.joined(separator: " ")): \(said)")
     }
     return out.trimmingCharacters(in: .whitespacesAndNewlines)
 }
@@ -293,21 +304,39 @@ func plainGitError(_ raw: String) -> String {
     func has(_ words: String...) -> Bool { words.contains { t.contains($0) } }
     // our own refusals are already plain words, and they name a file: its name must not be read as an error
     if has("git not found") || raw.hasPrefix(conflictRefusal) || raw.hasPrefix(rebaseRefusal) { return raw }
-    if has("could not resolve host", "timed out", "network is unreachable", "couldn't connect", "failed to connect", "connection refused", "network is down", "no route to host") {
-        return "The remote can't be reached. Check the network, then push again."
+    // first: git prints this with file names around it
+    if has("nothing to commit", "nothing added to commit", "no changes added to commit") { return "There is nothing to commit." }
+    // each line without the "git …: " that git() puts before the first one
+    let lines = raw.split(separator: "\n").map { line -> String in
+        let l = line.trimmingCharacters(in: .whitespaces)
+        guard l.hasPrefix("git "), let colon = l.range(of: ": ") else { return l }
+        return String(l[colon.upperBound...])
     }
-    if has("fetch first", "non-fast-forward", "[rejected]") { return "The remote has commits this Mac doesn't have. Pull them first, then push again." }
-    if has("permission denied", "authentication failed", "could not read username", "invalid username", "returned error: 403", "host key verification failed") {
-        return "The remote refused the sign-in. Check your SSH key or saved password."
+    // add and commit talk to no remote, and a push stopped by a pre-push hook never got there: these words are then a file name or a hook's own
+    let local = raw.hasPrefix("git add") || raw.hasPrefix("git commit") || (has("failed to push some refs") && !has("fatal:", "rejected]"))
+    if !local {
+        if let refused = lines.first(where: { $0.contains("[remote rejected]") }) {
+            let theirs = lines.filter { $0.hasPrefix("remote:") }.map { $0.dropFirst(7).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+            let why = theirs.isEmpty ? String(refused.drop { $0 != "(" }.dropFirst().dropLast()) : theirs
+            return "The remote refused the push: \(why.count > 300 ? why.prefix(300) + "…" : why + (why.hasSuffix(".") ? "" : "."))"
+        }
+        if has("could not resolve host", "timed out", "network is unreachable", "couldn't connect", "failed to connect", "connection refused", "network is down", "no route to host") {
+            return "The remote can't be reached. Check the network, then push again."
+        }
+        if has("fetch first", "non-fast-forward", "[rejected]") { return "The remote has commits this Mac doesn't have. Pull them first, then push again." }
+        if has("does not appear to be a git repository", "repository not found", "no such remote") { return "The remote repository wasn't found. Check the remote in Vault Settings." }
+        if has("publickey", "permission denied (", "authentication failed", "could not read from remote repository", "could not read username", "invalid username", "returned error: 403", "host key verification failed") {
+            return "The remote refused the sign-in. Check your SSH key or saved password."
+        }
     }
+    if let denied = lines.first(where: { $0.lowercased().contains("permission denied") }) { return "Git isn't allowed to open a file it needs. \(denied)" }
     if has("no upstream branch", "no configured push destination", "does not match any", "src refspec") { return "This branch has no remote branch yet. Set the remote and branch in Vault Settings." }
-    if has("does not appear to be a git repository", "repository not found", "no such remote") { return "The remote repository wasn't found. Check the remote in Vault Settings." }
     if has("index.lock", "cannot lock ref") { return "Another git command is using this vault. Try again in a moment." }
     if has("unmerged", "unresolved conflict", "merge conflict") { return "The vault has merge conflicts. Resolve them, then commit again." }
     if has("please tell me who you are", "unable to auto-detect email", "empty ident") { return "Git doesn't know your name and email yet. Set user.name and user.email, then commit again." }
     if has("gpg failed to sign", "failed to write commit object") { return "The commit couldn't be signed. Check your signing key." }
-    if has("nothing to commit", "nothing added to commit") { return "There is nothing to commit." }
-    return raw.split(separator: "\n").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? "Git gave no reason."
+    // the last thing git or a hook said, not git's own footers
+    return lines.last { !$0.hasPrefix("hint:") && !$0.hasPrefix("error: failed to push some refs") } ?? lines.last ?? "Git gave no reason."
 }
 
 /// The remote-tracking branch the vault pushes to.
