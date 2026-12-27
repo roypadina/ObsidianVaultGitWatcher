@@ -63,7 +63,7 @@ enum GitError: Error, CustomStringConvertible {
     var description: String { switch self { case .failed(let m): return m } }
 }
 
-private var foundGit: String?
+var foundGit: String? // not private: a test puts a failing git here
 
 /// Real git: Homebrew (Apple Silicon, then Intel) before /usr/bin/git. That one is only a shim
 /// until the Xcode command line tools exist (running it would pop the install prompt), so it
@@ -238,6 +238,29 @@ func nextDeadline(_ s: State, _ now: Date, _ cfg: VaultConfig = VaultConfig(path
     return max(quietEnds, due)
 }
 
+// MARK: - unfinished git operations
+
+/// A repository state the user has to sort out: shown on the card and in the menu.
+enum RepoState: String {
+    case merge = "Merge in progress", rebase = "Rebase in progress", cherryPick = "Cherry-pick in progress", revert = "Revert in progress", detached = "Detached HEAD"
+
+    var todo: String {
+        switch self {
+        case .merge, .cherryPick, .revert: return "Resolve any conflicts and commit, or abort it in a terminal."
+        case .rebase: return "Finish or abort it in a terminal (git rebase --continue or --abort)."
+        case .detached: return "Commits made now are on no branch. Switch back to your branch in a terminal (git switch <branch>)."
+        }
+    }
+}
+
+/// The merge, rebase, cherry-pick or revert left unfinished, if any. A rebase first: it can leave the other marks while it runs.
+func unfinishedOperation(_ v: Vault) throws -> RepoState? {
+    let marks: [(file: String, state: RepoState)] = [("rebase-merge", .rebase), ("rebase-apply", .rebase), ("MERGE_HEAD", .merge), ("CHERRY_PICK_HEAD", .cherryPick), ("REVERT_HEAD", .revert)]
+    // relative to the vault, or absolute (a linked worktree, where .git is a file)
+    let paths = try git(v, ["rev-parse"] + marks.flatMap { ["--git-path", $0.file] }).split(separator: "\n").map(String.init)
+    return zip(paths, marks).first { path, _ in FileManager.default.fileExists(atPath: path.hasPrefix("/") ? path : v.path + "/" + path) }?.1.state
+}
+
 // MARK: - live status classification (menu bar + Settings)
 
 struct Status {
@@ -248,6 +271,7 @@ struct Status {
     var error: String?
     /// It should push, but there is nothing to compare with: no upstream, or a remote branch git doesn't know yet.
     var noRemoteBranch = false
+    var operation: RepoState? // unfinished merge, rebase, …, or a detached HEAD
     var lastCommit: Date?
     var lastPush: Date? // the last push from this Mac; nil when git has no record of one
     var checked = Date() // when git was asked
@@ -267,7 +291,8 @@ struct VaultFailure {
 func plainGitError(_ raw: String) -> String {
     let t = raw.lowercased()
     func has(_ words: String...) -> Bool { words.contains { t.contains($0) } }
-    if has("git not found") { return raw }
+    // our own refusals are already plain words, and they name a file: its name must not be read as an error
+    if has("git not found") || raw.hasPrefix(conflictRefusal) || raw.hasPrefix(rebaseRefusal) { return raw }
     if has("could not resolve host", "timed out", "network is unreachable", "couldn't connect", "failed to connect", "connection refused", "network is down", "no route to host") {
         return "The remote can't be reached. Check the network, then push again."
     }
@@ -314,6 +339,7 @@ func currentStatus(_ v: Vault) -> Status {
     var s = classify(v)
     s.checked = now
     guard s.state != "disabled", s.state != "error" || s.unpushed > 0 else { return s }
+    s.operation = (try? unfinishedOperation(v)) ?? ((try? git(v, ["symbolic-ref", "-q", "HEAD"])) == nil ? .detached : nil)
     s.lastCommit = (try? git(v, ["log", "-1", "--format=%ct"])).flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
     if v.cfg.push {
         s.noRemoteBranch = (try? git(v, ["rev-parse", "-q", "--verify", pushTarget(v)])) == nil

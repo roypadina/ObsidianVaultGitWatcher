@@ -117,6 +117,7 @@ struct VaultLook {
             problem = "This branch has no remote branch, so nothing is pushed. Set the remote and branch in Vault Settings."
             if s.files == 0 { (role, symbol) = (.fix, "exclamationmark.triangle.fill") }
         }
+        if let op = s.operation { (role, symbol, problem) = (.fix, "exclamationmark.triangle.fill", "\(op.rawValue). \(op.todo)") }
         if let failure { (role, symbol, problem) = (.fix, "exclamationmark.triangle.fill", failure.plain) }
         if pills.isEmpty, role == .done { pills = [PDPill("Clean", symbol: "checkmark", role: .done)] }
     }

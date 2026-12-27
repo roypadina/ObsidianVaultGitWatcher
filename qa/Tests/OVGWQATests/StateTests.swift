@@ -111,15 +111,9 @@ import XCTest
         for v in [merge, rebase, detached] { said[v.name] = card(v).joined + " | menu: " + menuTitle(v) }
         evidence("then-says.txt", said.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n"))
 
-        knownBug("S-04", "a conflicted merge reads as uncommitted files") {
-            XCTAssertTrue(said["Alpha"]!.lowercased().contains("merge"), said["Alpha"]!)
-        }
-        knownBug("S-04", "a stopped rebase reads as uncommitted files") {
-            XCTAssertTrue(said["Beta"]!.lowercased().contains("rebase"), said["Beta"]!)
-        }
-        knownBug("S-04", "a detached head reads as a missing remote branch") {
-            XCTAssertTrue(said["Gamma"]!.lowercased().contains("detached"), said["Gamma"]!)
-            XCTAssertFalse(said["Gamma"]!.contains("This branch has no remote branch"), said["Gamma"]!)
-        }
+        XCTAssertTrue(said["Alpha"]!.lowercased().contains("merge"), said["Alpha"]!)
+        XCTAssertTrue(said["Beta"]!.lowercased().contains("rebase"), said["Beta"]!)
+        XCTAssertTrue(said["Gamma"]!.lowercased().contains("detached"), said["Gamma"]!)
+        XCTAssertFalse(said["Gamma"]!.contains("This branch has no remote branch"), said["Gamma"]!)
     }
 }

@@ -63,11 +63,11 @@ What the card, the menu and the icon say about a vault.
 - Evidence: Core.swift `statusText`; AppDelegate.swift `show` (icon state).
 - HARNESS: icon state as a static function (harness 5).
 
-#### S-04 | P1 | it | XFAIL-S | A merge, a rebase or a detached head is named as such
+#### S-04 | P1 | it | GUARD | A merge, a rebase or a detached head is named as such
 - Given: three vaults: a merge with a conflict; a rebase stopped on a conflict; a detached HEAD with a clean tree.
 - When: each is refreshed and its card and menu title are read.
 - Then: the card or title says "merge", "rebase" and "detached" respectively; the detached one does not say "This branch has no remote branch".
-- Today: the first two read "N uncommitted files"; the third reads as a missing remote branch.
+- Was: the first two read "N uncommitted files", the third a missing remote branch; the card now names the unfinished operation or the detached HEAD and says what to do.
 - Evidence: Core.swift `classify`, `currentStatus` (`noRemoteBranch`); Panel.swift `VaultLook`.
 
 ### A — Buttons and actions
@@ -121,13 +121,62 @@ The git work itself: nothing lost, nothing forced, true reasons.
 - Today: git's stdout is read to the end first, the full stderr pipe blocks the hook (for ever without the self-kill).
 - Evidence: Core.swift `git` (read order).
 
-#### G-04 | P0 | it | XFAIL-S | Unresolved conflict markers are never committed or pushed
+#### G-04 | P0 | it | GUARD | Unresolved conflict markers are never committed or pushed
 - Given: (a) a vault with a conflicted merge; (b) one with a rebase stopped on a conflict.
 - When: Commit & Push runs.
 - Then: the remote tip is unchanged, no commit holds `<<<<<<<`, and the conflict is still there to resolve.
-- Today: `git add -A` stages the markers and commits them; the merge is pushed.
+- Was: `git add -A` staged the markers and pushed them; `commitVault` now refuses before it stages anything, also for the reminder's Commit.
 - Evidence: Dialogs.swift `commitVault`; Core.swift `addArgs`.
-- And: the fix changes which git commands run, so PD-1 is answered before any fix.
+- And: the refusal names the file (merge) or the rebase, and says what to do; index, HEAD, remote tip and file bytes stay.
+
+#### G-04b | P0 | it | GUARD | A merge resolved by hand commits and finishes
+- Given: a merge conflict resolved in the file, not yet `git add`ed.
+- When: Commit & Push runs.
+- Then: a merge commit lands and is pushed, the merge is over.
+- Discriminates: a guard that refuses on any unmerged file fails it.
+- Evidence: Dialogs.swift `refuseUnfinished`; Core.swift `unfinishedOperation`.
+
+#### G-04c | P1 | it | GUARD | A binary conflict commits as before
+- Given: a merge conflict in a binary file (no markers).
+- When: Commit & Push runs.
+- Then: this Mac's version is committed as the merge and pushed (pinned behaviour).
+- Discriminates: a guard that refuses on any unmerged file fails it.
+- Evidence: Dialogs.swift `refuseUnfinished`; Core.swift `unfinishedOperation`.
+
+#### G-04d | P1 | it | GUARD | A changed-here, deleted-there conflict keeps the file
+- Given: a file changed here and deleted on the merged branch.
+- When: Commit & Push runs.
+- Then: the merge is committed with the file kept.
+- Discriminates: a guard that refuses on any unmerged file fails it.
+- Evidence: Dialogs.swift `refuseUnfinished`; Core.swift `unfinishedOperation`.
+
+#### G-04e | P0 | it | GUARD | Cherry-pick and revert conflicts with markers are refused
+- Given: a stopped cherry-pick and a stopped revert, in a file named `timed out.md`.
+- When: Commit & Push runs.
+- Then: refused with the file named, nothing changed, the status names the operation.
+- Discriminates: the file name would read as a network error if the refusal went through the keyword match.
+- Evidence: Dialogs.swift `refuseUnfinished`; Core.swift `unfinishedOperation`.
+
+#### G-04f | P0 | it | GUARD | A linked worktree vault is guarded too
+- Given: a vault that is a linked worktree (`.git` is a file), with a merge conflict, then a rebase conflict.
+- When: Commit & Push runs, then again after abort with a new note.
+- Then: both refused with nothing changed; the normal commit is pushed.
+- Discriminates: a mark looked up under `<vault>/.git/` is missed there.
+- Evidence: Dialogs.swift `refuseUnfinished`; Core.swift `unfinishedOperation`.
+
+#### G-04g | P1 | it | GUARD | A failing check command refuses and shows git's reason
+- Given: a git that fails only `ls-files -u`, or only `rev-parse --git-path`.
+- When: Commit & Push runs.
+- Then: refused with that reason, nothing changed.
+- Discriminates: ignoring the check error would commit.
+- Evidence: Dialogs.swift `refuseUnfinished`; Core.swift `unfinishedOperation`.
+
+#### G-04h | P0 | it | GUARD | Only unresolved markers block a commit
+- Given: a note that quotes conflict markers; then two conflicted files beside it; a detached HEAD.
+- When: Commit & Push runs.
+- Then: the note commits; the refusal names the first conflicted file "and 1 more", not the note; on a detached HEAD the commit lands.
+- Discriminates: searching every changed file, or refusing on detached, fails it.
+- Evidence: Dialogs.swift `refuseUnfinished`; Core.swift `unfinishedOperation`.
 
 #### G-05 | P2 | it | XFAIL-S | A message of only spaces uses the vault's template
 - Given: a vault with a change.
@@ -155,7 +204,7 @@ To build, smallest first:
 
 | PD | Question | Options | Recommended default (tests assert this) | Scenarios |
 |----|----------|---------|------------------------------------------|-----------|
-| PD-1 | What should Commit & Push do while a merge or rebase has conflicts? | A (today): commit everything and push / B: refuse and say "resolve first" / C: ask first | A until answered (no field data). G-04 states the minimum any change must meet: no markers on the remote | G-04, S-04 |
+| PD-1 | What should Commit & Push do while a merge or rebase has conflicts? | A (today): commit everything and push / B: refuse and say "resolve first" / C: ask first | Answered B for unresolved markers and rebase (owner's coordinator, 2026-12-27) | G-04, S-04 |
 
 ## 5. Batches
 

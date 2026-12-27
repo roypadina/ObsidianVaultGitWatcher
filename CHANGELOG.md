@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The example text in the feedback form's title field is light again.
+- Commit & Push no longer commits conflict markers: during an unresolved merge, cherry-pick or revert conflict, or a rebase, it now refuses and says what to do.
 
 ## [0.6.2] - 2026-12-25
 

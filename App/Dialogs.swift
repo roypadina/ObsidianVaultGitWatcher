@@ -154,11 +154,33 @@ enum CommitError: Error, CustomStringConvertible {
     var description: String { switch self { case .commit(let m), .push(let m): return m } }
 }
 
+let conflictRefusal = "Merge conflict in "
+let rebaseRefusal = "A rebase is in progress, so nothing was committed."
+
+/// Refuses to commit a half-finished state: `git add` would stage conflict markers as content. Reads only, run before anything is staged.
+func refuseUnfinished(_ v: Vault) throws {
+    if try unfinishedOperation(v) == .rebase {
+        throw GitError.failed("\(rebaseRefusal) Finish or abort it in a terminal (git rebase --continue or --abort), then commit again.")
+    }
+    // "<mode> <hash> <stage>\t<path>", one entry per stage of each unmerged file
+    let unmerged = try git(v, ["ls-files", "-u", "-z"]).split(separator: "\0").compactMap { $0.split(separator: "\t", maxSplits: 1).last.map(String.init) }
+    let marked = Set(unmerged).sorted().filter { hasConflictMarkers(v.path + "/" + $0) }
+    guard let first = marked.first else { return } // resolved by hand, binary or modify/delete: commit as usual
+    let more = marked.count > 1 ? " and \(marked.count - 1) more" : ""
+    throw GitError.failed("\(conflictRefusal)\(first)\(more). Open \(marked.count > 1 ? "each one" : "it"), keep the text you want, remove the <<<<<<< and >>>>>>> lines, then commit again.")
+}
+
+private func hasConflictMarkers(_ path: String) -> Bool {
+    guard let data = FileManager.default.contents(atPath: path) else { return false } // deleted on one side
+    return ["<<<<<<< ", ">>>>>>> "].contains { data.starts(with: Data($0.utf8)) || data.range(of: Data("\n\($0)".utf8)) != nil }
+}
+
 /// Stage (the vault's stage mode and ignore list), commit, push if the vault pushes.
 /// An empty `msg` uses the vault's message template. Returns the commit message.
 func commitVault(_ v: Vault, _ msg: String, now: Date = Date()) throws -> String {
     let message = msg.isEmpty ? expandTemplate(v.cfg.commitMessage, v, files: statusLines(v).count, now: now) : msg
     do {
+        try refuseUnfinished(v)
         try git(v, addArgs(v))
         try git(v, ["commit", "-q", "-m", message])
     } catch {
