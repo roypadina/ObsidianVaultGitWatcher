@@ -28,7 +28,7 @@ one menu bar icon, any number of vaults, each with its own schedule.
 
 <br>
 
-<img src="docs/screenshots/vaults.png" alt="Settings, Vaults page: four vaults with their live status (3 files uncommitted, clean, snoozed, not watched) and the selected vault's settings" width="640">
+<img src="docs/screenshots/vaults.png" alt="Settings, Vaults page: five vaults with their live status (3 files uncommitted, clean, snoozed, not watched, 2 commits not pushed) and the selected vault's settings" width="640">
 
 </div>
 
