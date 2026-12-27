@@ -196,6 +196,10 @@ credentials.
 - After `brew upgrade` the running copy keeps the old version until you quit and reopen it.
 - One app instance watches every vault; it does not merge, pull or resolve conflicts. While a
   file still has conflict markers (`<<<<<<<`), or during a rebase, it refuses to commit and says what to do.
+- Nothing is pushed while a merge, rebase, cherry-pick or revert is running.
+- A push that prints no progress for 5 minutes is stopped and reported; your commits stay on your Mac and you can push
+  again. A slow upload that keeps moving is not cut off. A `pre-push` hook or a sign-in prompt that stays silent that
+  long counts as stuck.
 - Not affiliated with Obsidian. It works with any git repository.
 
 ## Privacy

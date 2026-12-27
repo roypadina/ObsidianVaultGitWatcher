@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A push that gets stuck no longer shows "Pushing…" for ever: after 5 minutes with no progress it is stopped and says so, your commits stay safe, and you can push again. A slow upload that keeps moving is not cut off.
+- Nothing is pushed while a merge, rebase, cherry-pick or revert is running: the app says what to finish or abort first.
+
 ## [0.7.0] - 2026-12-27
 
 ### Fixed
