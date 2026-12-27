@@ -58,7 +58,7 @@ one menu bar icon, any number of vaults, each with its own schedule.
 - **Live status** in the menu bar, the panel and Settings: clean, files uncommitted, snoozed, skipped,
   or an error such as a missing folder or unpushed commits.
 - **Native Settings window** (⌘,). Every change saves and applies immediately.
-- **Lightweight.** FSEvents and exact timers, no polling. No dependencies beyond `git`.
+- **Lightweight.** FSEvents and exact timers, no polling. Nothing else to install but `git`.
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/panel-dark.png"><img src="docs/screenshots/panel-light.png" alt="The panel: 3 of 4 not backed up, then a card for each vault with its state, last commit and push, and buttons such as Commit and Push, Snooze and Skip" width="400"></picture>
@@ -71,7 +71,7 @@ one menu bar icon, any number of vaults, each with its own schedule.
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/menubar-light.png" alt="The menu bar icon in its five states: clean, files uncommitted, error, snoozed and skipped" width="480">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/menubar-dark.png"><img src="docs/screenshots/menubar-light.png" alt="The menu bar icon in its five states: clean, files uncommitted, error, snoozed and skipped" width="480"></picture>
 </p>
 
 ## Install
@@ -116,7 +116,7 @@ and open it again (the running copy keeps the old version until it restarts).
 3. That's it. The menu bar icon shows the most urgent state across your vaults:
 
 <p align="center">
-  <img src="docs/screenshots/menubar-light.png" alt="Menu bar icon states, left to right: clean, changes pending, error, snoozed, skipped" width="348">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/menubar-dark.png"><img src="docs/screenshots/menubar-light.png" alt="Menu bar icon states, left to right: clean, changes pending, error, snoozed, skipped" width="348"></picture>
 </p>
 
 Left to right: clean, changes waiting for a reminder, error (missing folder, not a repo,
@@ -129,7 +129,7 @@ button, Space opens its **⋯** menu, ⌘R checks again and Esc closes the panel
 
 **Right-click** (or Control-click) the icon for the menu. It has one submenu per vault ("Notes — 3 files
 uncommitted") with **Commit & push…**, **Snooze**, **Skip these changes**, **Push**, **Open
-vault folder**, **Open in Obsidian** and **Vault Settings…**, then **Settings…** (⌘,),
+vault folder**, **Open in Obsidian** and **Vault Settings…**, then **Check for Updates…**, **Settings…** (⌘,),
 **Report a Bug…**, **Request a Feature…**, **About**, **Support on Ko-fi ☕** and **Quit Obsidian Vault Git Watcher**.
 
 While Settings, About or Welcome is open, the app also shows in the Dock and gets a normal
@@ -191,10 +191,11 @@ credentials.
 
 ## Limitations
 
-- The reminder is a dialog or a notification banner; the banner goes after a
+- The reminder is a dialog or a banner (the app's own card at the top right); the banner goes after a
   while (the icon and the panel keep showing the vault).
 - After `brew upgrade` the running copy keeps the old version until you quit and reopen it.
-- One app instance watches every vault; it does not merge, pull or resolve conflicts.
+- One app instance watches every vault; it does not merge, pull or resolve conflicts. While a
+  file still has conflict markers (`<<<<<<<`), or during a rebase, it refuses to commit and says what to do.
 - Not affiliated with Obsidian. It works with any git repository.
 
 ## Privacy
