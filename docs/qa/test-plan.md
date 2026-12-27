@@ -190,6 +190,14 @@ The git work itself: nothing lost, nothing forced, true reasons.
 - Discriminates: searching every changed file, or refusing on detached, fails it.
 - Evidence: Dialogs.swift `refuseUnfinished`; Core.swift `unfinishedOperation`.
 
+#### G-07 | P0 | it | GUARD | A state check that fails never reads as clean or backed up
+- Given: a clean, fully pushed vault, and a git that fails one of the status commands at a time, each with its own reason.
+- When: it is refreshed and the card, header, menu title and icon state are read.
+- Then: "Couldn't check this vault." with git's reason on card and menu, icon "error", header not backed up; an earlier failure is kept. No upstream, a detached HEAD, a gone upstream and a folder that is no repository keep their old answers.
+- Was: a failed `rev-list` read as 0 unpushed commits ("Clean", backed up), a failed `rev-parse` as "Not a git repository" or "No commits yet", and others were swallowed.
+- Discriminates: each command fails alone, so one swallowed error shows.
+- Evidence: Core.swift `classify`, `gitAsk`, `unpushed`.
+
 #### G-05 | P2 | it | GUARD | A message of only spaces uses the vault's template
 - Given: a vault with a change.
 - When: it commits with the message "   ".

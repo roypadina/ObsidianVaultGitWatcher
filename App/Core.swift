@@ -119,6 +119,20 @@ func git(_ v: Vault, _ args: [String], extraEnv: [String: String]? = nil) throws
     return out.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+/// git's words when there is no upstream to name.
+private let noUpstream = ["no upstream configured", "does not point to a branch", "no such branch", "ambiguous argument '@{u}'", "not stored as a remote-tracking branch"]
+
+/// For a question git may answer "no": nil when it does (`-q`: without a word; or because there is no upstream to name).
+/// Any other failure is thrown: a check that failed is not an answer.
+func gitAsk(_ v: Vault, _ args: [String]) throws -> String? {
+    do { return try git(v, args) } catch GitError.failed(let message) {
+        let head = "git \(args.joined(separator: " ")): "
+        let silent = message.hasPrefix(head) && message.dropFirst(head.count).split(separator: "\n").allSatisfy { $0.hasPrefix("warning:") }
+        if silent || noUpstream.contains(where: message.contains) { return nil }
+        throw GitError.failed(message)
+    }
+}
+
 /// `-- . :(exclude)...`: the whole vault minus its ignored paths.
 func pathspec(_ v: Vault) -> [String] {
     ["--", "."] + v.cfg.ignore.map { ":(exclude,glob)\($0)" }
@@ -147,11 +161,13 @@ func pendingTree(_ v: Vault) throws -> String? {
     return tree == head ? nil : tree
 }
 
-func statusLines(_ v: Vault) -> [String] {
+func statusLines(_ v: Vault) -> [String] { (try? changedLines(v)) ?? [] }
+
+func changedLines(_ v: Vault) throws -> [String] {
     // --no-optional-locks: never hold index.lock against a commit running on another queue
     // quotePath=false: non-ASCII names (Hebrew) display as they are, not as octal escapes
     let args = ["-c", "core.quotePath=false", "--no-optional-locks", "status", "--short"] + (v.cfg.stage == .tracked ? ["-uno"] : []) + pathspec(v)
-    return (try? git(v, args))?.split(separator: "\n").map(String.init) ?? []
+    return try git(v, args).split(separator: "\n").map(String.init)
 }
 
 /// The next reminder time (default 10:00) after `now`, on one of the vault's reminder days.
@@ -317,8 +333,8 @@ func plainGitError(_ raw: String) -> String {
         guard l.hasPrefix("git "), let colon = l.range(of: ": ") else { return l }
         return String(l[colon.upperBound...])
     }
-    // add and commit talk to no remote, and a push stopped by a pre-push hook never got there: these words are then a file name or a hook's own
-    let local = raw.hasPrefix("git add") || raw.hasPrefix("git commit") || (has("failed to push some refs") && !has("fatal:", "rejected]"))
+    // only a push talks to a remote, and one stopped by a pre-push hook never got there: these words are then a file name or a hook's own
+    let local = (raw.hasPrefix("git ") && !raw.hasPrefix("git push")) || (has("failed to push some refs") && !has("fatal:", "rejected]"))
     if !local {
         if let refused = lines.first(where: { $0.contains("[remote rejected]") }) {
             let theirs = lines.filter { $0.hasPrefix("remote:") }.map { $0.dropFirst(7).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
@@ -346,18 +362,29 @@ func plainGitError(_ raw: String) -> String {
 }
 
 /// The remote-tracking branch the vault pushes to.
-func pushTarget(_ v: Vault) -> String {
+func pushTarget(_ v: Vault) throws -> String {
     if v.cfg.remote.isEmpty && v.cfg.branch.isEmpty { return "@{u}" }
-    let branch = v.cfg.branch.isEmpty ? ((try? git(v, ["branch", "--show-current"])) ?? "") : v.cfg.branch
-    return "\(v.cfg.remote.isEmpty ? upstreamRemote(v) : v.cfg.remote)/\(branch)"
+    let branch = v.cfg.branch.isEmpty ? try git(v, ["branch", "--show-current"]) : v.cfg.branch
+    var remote = v.cfg.remote
+    if remote.isEmpty { remote = try gitAsk(v, ["rev-parse", "--abbrev-ref", "@{u}"])?.split(separator: "/").first.map(String.init) ?? "origin" }
+    return "\(remote)/\(branch)"
 }
 
-/// Commits on HEAD that the push target doesn't have yet (0 if unknown).
-func unpushedCount(_ v: Vault) -> Int { Int((try? git(v, ["rev-list", "--count", "\(pushTarget(v))..HEAD"])) ?? "") ?? 0 }
+/// Commits on HEAD that the push target doesn't have yet; nil: there is no such remote branch.
+func commitsAhead(_ v: Vault) throws -> Int? {
+    let target = try pushTarget(v)
+    guard try gitAsk(v, ["rev-parse", "-q", "--verify", target]) != nil else { return nil }
+    let count = try git(v, ["rev-list", "--count", "\(target)..HEAD"])
+    guard let n = Int(count) else { throw GitError.failed("git rev-list: not a number: \(count)") }
+    return n
+}
+
+/// The same, 0 if unknown.
+func unpushedCount(_ v: Vault) -> Int { (try? commitsAhead(v)) ?? 0 }
 
 /// The last push from this Mac: git notes each one in the remote-tracking branch's reflog ("update by push"; a fetch says "fetch").
 func lastPush(_ v: Vault) -> Date? {
-    let log = (try? git(v, ["log", "-g", "-n", "200", "--date=unix", "--format=%gd %gs", pushTarget(v)])) ?? ""
+    let log = (try? git(v, ["log", "-g", "-n", "200", "--date=unix", "--format=%gd %gs", pushTarget(v)])) ?? "" // a date to show, nothing more
     guard let line = log.split(separator: "\n").first(where: { $0.contains("update by push") }),
           let open = line.range(of: "@{", options: .backwards), let close = line[open.upperBound...].firstIndex(of: "}"),
           let seconds = TimeInterval(line[open.upperBound..<close]) else { return nil }
@@ -371,39 +398,45 @@ func upstreamRemote(_ v: Vault) -> String {
 
 func currentStatus(_ v: Vault) -> Status {
     let now = Date()
-    var s = classify(v)
+    var s: Status
+    do { s = try classify(v) } catch { s = Status(state: "error", error: "Couldn't check this vault. \(plainGitError("\(error)"))") }
     s.checked = now
     guard s.state != "disabled", s.state != "error" || s.unpushed > 0 else { return s }
-    s.operation = (try? unfinishedOperation(v)) ?? ((try? git(v, ["symbolic-ref", "-q", "HEAD"])) == nil ? .detached : nil)
     s.lastCommit = (try? git(v, ["log", "-1", "--format=%ct"])).flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
-    if v.cfg.push {
-        s.noRemoteBranch = (try? git(v, ["rev-parse", "-q", "--verify", pushTarget(v)])) == nil
-        s.lastPush = lastPush(v)
-    }
+    if v.cfg.push { s.lastPush = lastPush(v) }
     return s
 }
 
-private func classify(_ v: Vault) -> Status {
+private func classify(_ v: Vault) throws -> Status {
     guard v.cfg.enabled else { return Status(state: "disabled") }
-    if let problem = vaultFolderProblem(v.path, requireRemote: false) {
+    if let problem = try checkedFolderProblem(v.path, requireRemote: false) {
         return Status(state: "error", error: problem.components(separatedBy: ". ")[0], unusable: true)
     }
-    guard (try? git(v, ["rev-parse", "-q", "--verify", "HEAD"])) != nil else { return Status(state: "error", error: "No commits yet") }
+    guard try gitAsk(v, ["rev-parse", "-q", "--verify", "HEAD"]) != nil else { return Status(state: "error", error: "No commits yet") }
     let s = loadState(v)
-    let fp: String?
-    do { fp = try pendingTree(v) } catch { return Status(state: "error", error: plainGitError("\(error)")) }
+    let fp = try pendingTree(v)
     let now = Date()
-    let unpushed = v.cfg.push ? unpushedCount(v) : 0
-    guard let fp else {
-        guard unpushed > 0 else { return Status(state: "clean") }
-        return Status(state: "error", unpushed: unpushed, error: "\(unpushed) commit\(unpushed == 1 ? "" : "s") not pushed")
+    let ahead = v.cfg.push ? try commitsAhead(v) : 0
+    let unpushed = ahead ?? 0
+    var status: Status
+    if let fp {
+        let files = try changedLines(v).count
+        if fp == s["skipped"] {
+            status = Status(state: "skipped", files: files, unpushed: unpushed)
+        } else if let dueStr = s["due"], fp == s["fp"], let due = isoDate(dueStr), now < due {
+            status = Status(state: "snoozed", files: files, due: dueStr, unpushed: unpushed)
+        } else {
+            status = Status(state: "pending", files: files, unpushed: unpushed)
+        }
+    } else if unpushed > 0 {
+        status = Status(state: "error", unpushed: unpushed, error: "\(unpushed) commit\(unpushed == 1 ? "" : "s") not pushed")
+    } else {
+        status = Status(state: "clean")
     }
-    let files = statusLines(v).count
-    if fp == s["skipped"] { return Status(state: "skipped", files: files, unpushed: unpushed) }
-    if let dueStr = s["due"], fp == s["fp"], let due = isoDate(dueStr), now < due {
-        return Status(state: "snoozed", files: files, due: dueStr, unpushed: unpushed)
-    }
-    return Status(state: "pending", files: files, unpushed: unpushed)
+    status.noRemoteBranch = ahead == nil
+    status.operation = try unfinishedOperation(v)
+    if status.operation == nil, try gitAsk(v, ["symbolic-ref", "-q", "HEAD"]) == nil { status.operation = .detached }
+    return status
 }
 
 func symbolName(for state: String) -> String {

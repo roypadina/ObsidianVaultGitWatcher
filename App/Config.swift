@@ -165,15 +165,21 @@ func defaultStateName(_ path: String, taken: [String]) -> String {
     return name
 }
 
+private let notARepository = "Not a git repository. Run `git init` in it and add a remote first."
+
 /// Why `path` can't be watched (nil = fine): it must be the top folder of a git work
 /// tree, with a remote when adding it (so there is somewhere to push).
 func vaultFolderProblem(_ path: String, requireRemote: Bool) -> String? {
+    do { return try checkedFolderProblem(path, requireRemote: requireRemote) } catch { return notARepository }
+}
+
+/// The same, but a git that failed for any other reason than "this is no repository" is thrown.
+func checkedFolderProblem(_ path: String, requireRemote: Bool) throws -> String? {
     var isDir: ObjCBool = false
     guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return "Folder not found" }
     let probe = Vault(path: path, statePath: "")
-    guard let top = try? git(probe, ["rev-parse", "--show-toplevel"]) else {
-        return "Not a git repository. Run `git init` in it and add a remote first."
-    }
+    let top: String
+    do { top = try git(probe, ["rev-parse", "--show-toplevel"]) } catch where "\(error)".contains("not a git repository") { return notARepository }
     guard resolved(top) == resolved(path) else { return "This folder is inside the git repository at \(abbreviate(top)). Choose that folder instead." }
     if requireRemote, ((try? git(probe, ["remote"])) ?? "").isEmpty {
         return "The repository has no remote to push to. Add one with `git remote add origin <url>`."

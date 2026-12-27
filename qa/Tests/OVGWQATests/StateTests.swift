@@ -130,4 +130,64 @@ import XCTest
         XCTAssertTrue(said["Gamma"]!.lowercased().contains("detached"), said["Gamma"]!)
         XCTAssertFalse(said["Gamma"]!.contains("This branch has no remote branch"), said["Gamma"]!)
     }
+
+    func test_G07_aFailedStateCheckNeverReadsClean() {
+        let real = (try? gitExecutable()) ?? "/usr/bin/git"
+        defer { foundGit = real }
+        var v = makeVault("Alpha")
+        /// A git that fails, with a reason, every command holding `check`.
+        func fail(_ check: String) {
+            write(sandbox, "failing-git", "#!/bin/sh\ncase \"$*\" in *\"\(check)\"*) echo 'fatal: QA-CHECK-FAILED' >&2; exit 128;; esac\nexec '\(real)' \"$@\"\n")
+            XCTAssertNoThrow(try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: box("failing-git").path))
+            foundGit = box("failing-git").path
+        }
+        var said: [String] = []
+        func assertCheckFailed(_ check: String, file: StaticString = #filePath, line: UInt = #line) {
+            fail(check)
+            defer { foundGit = real }
+            let card = card(v), header = renderPanel().header, title = menuTitle(v), status = store.statuses[v.cfg.id] ?? Status()
+            let shown = card.texts.first { $0.hasPrefix("Couldn't check this vault. ") } ?? ""
+            XCTAssertTrue(shown.contains("QA-CHECK-FAILED"), "\(check): card \(card.texts)", file: file, line: line)
+            XCTAssertFalse(card.texts.contains("Clean"), "\(check): \(card.texts)", file: file, line: line)
+            XCTAssertTrue(header.contains("Not backed up yet"), "\(check): \(header)", file: file, line: line)
+            XCTAssertTrue(title.contains("Couldn't check this vault.") && title.contains("QA-CHECK-FAILED"), "\(check): \(title)", file: file, line: line)
+            XCTAssertEqual(AppDelegate.iconState([(v, status)]), "error", check, file: file, line: line)
+            said.append("\(check): \(title)")
+        }
+        XCTAssertEqual(currentStatus(v).state, "clean")
+        ["rev-parse --show-toplevel", "rev-parse -q --verify HEAD", "read-tree", " add -A", "write-tree", "rev-parse HEAD^{tree}",
+         "rev-parse -q --verify @{u}", "rev-list", "rev-parse --git-path", "symbolic-ref"].forEach { assertCheckFailed($0) }
+
+        // A check that failed for now is not a vault that is gone: what failed before stays.
+        store.failures[v.cfg.id] = VaultFailure(ofCommit: false, plain: "QA earlier push", details: "d", at: .distantPast)
+        fail("rev-list")
+        refresh()
+        XCTAssertNotNil(store.failures[v.cfg.id])
+        foundGit = real
+        store.failures = [:]
+
+        // The vault's own remote and branch are asked about their own way.
+        v = configure(v) { $0.branch = "main" }
+        XCTAssertEqual(currentStatus(v).state, "clean")
+        ["rev-parse --abbrev-ref @{u}", "rev-parse -q --verify origin/main"].forEach { assertCheckFailed($0) }
+        v = configure(v) { ($0.remote, $0.branch) = ("origin", "") }
+        XCTAssertEqual(currentStatus(v).state, "clean")
+        assertCheckFailed("branch --show-current")
+
+        // With changes: a status list git can't give is not "0 files".
+        write(v, "a.md")
+        assertCheckFailed("status --short")
+
+        // Git's own "no" stays an answer: no upstream to ask about, and a folder that is no repository.
+        v = configure(v) { ($0.remote, $0.branch) = ("", "topic") }
+        sh(dir(v), "checkout", "-q", "--detach")
+        XCTAssertNotEqual(currentStatus(v).state, "error")
+        XCTAssertTrue(currentStatus(v).noRemoteBranch)
+        sh(dir(v), "checkout", "-q", "main")
+        sh(dir(v), "config", "branch.main.merge", "refs/heads/gone")
+        XCTAssertNotEqual(currentStatus(v).state, "error", "an upstream that is gone")
+        XCTAssertNoThrow(try FileManager.default.removeItem(at: dir(v).appendingPathComponent(".git")))
+        XCTAssertEqual(currentStatus(v).error, "Not a git repository")
+        evidence("then-says.txt", said.joined(separator: "\n"))
+    }
 }
