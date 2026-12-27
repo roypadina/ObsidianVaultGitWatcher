@@ -135,7 +135,43 @@ func gitAsk(_ v: Vault, _ args: [String]) throws -> String? {
 
 /// `-- . :(exclude)...`: the whole vault minus its ignored paths.
 func pathspec(_ v: Vault) -> [String] {
-    ["--", "."] + v.cfg.ignore.map { ":(exclude,glob)\($0)" }
+    ["--", "."] + v.cfg.ignore.flatMap { excludePatterns($0, in: v.path) }.map { ":(exclude,glob)\($0)" }
+}
+
+/// One ignore entry as globs that exclude what `:(exclude,glob)entry` excludes, none starting literally. git refuses the whole
+/// add ("paths are ignored") when the literal start of any pathspec, excludes too, is or holds a path that .gitignore hides.
+func excludePatterns(_ entry: String, in vault: String) -> [String] {
+    func text<S: Sequence<Unicode.Scalar>>(_ s: S) -> String { String(String.UnicodeScalarView(s)) }
+    let parts = entry.unicodeScalars.split(separator: "/").map { text($0) }.filter { $0 != "." }
+    guard !parts.isEmpty else { return [entry] }
+    let name = parts.joined(separator: "/"), folder = entry.hasSuffix("/") || entry.hasSuffix("/.")
+    let chars = Array(name.unicodeScalars), special: Set<Unicode.Scalar> = ["*", "?", "[", "\\"]
+    var exact = text(chars.flatMap { special.contains($0) ? ["\\", $0] : [$0] })
+    if !exact.hasPrefix("\\") { exact = "\\" + exact }
+    var out = folder ? [exact + "/**"] : [exact, exact + "/**"] // the path itself, and everything in it
+    let wild = chars.firstIndex(where: special.contains)
+    if folder {
+        // git matches "x/" against a submodule or nested repository "x" only through the literal string
+        let files = FileManager.default
+        if files.fileExists(atPath: vault + "/" + name + "/.git") {
+            out.append(exact)
+        } else if wild == nil, (try? files.attributesOfItem(atPath: vault + "/" + parts[0])) == nil {
+            out.append(name + "/") // nothing by that name is here, so the literal form can't upset git: a removed submodule
+        }
+    }
+    guard let wild else { return out }
+    let slash = folder ? "/" : ""
+    let afterStars = chars[wild...].firstIndex { $0 != "*" } ?? chars.count
+    let rest = chars[afterStars...]
+    if wild > 0, afterStars - wild >= 2, chars[wild - 1] != "/", rest.isEmpty || rest.first == "/" {
+        // git matches what follows a literal start on its own, so this "**" crosses folders; after "\" it would not
+        let start = "\\" + text(chars[..<wild])
+        let tails = rest.isEmpty ? ["*", "*/**"] : ["", "*/", "*/**/"].map { $0 + text(rest.dropFirst()) }
+        out += tails.map { start + $0 + slash }
+    } else {
+        out.append((special.contains(chars[0]) ? "" : "\\") + name + slash) // the entry as a glob
+    }
+    return out
 }
 
 /// How the vault's changes are staged: everything (`git add -A`) or tracked files only.
@@ -350,7 +386,6 @@ func plainGitError(_ raw: String) -> String {
             return "The remote refused the sign-in. Check your SSH key or saved password."
         }
     }
-    if has("are ignored by one of your .gitignore files") { return "A path in this vault's ignore list is also in .gitignore, and git refuses that. Remove it from the ignore list in Vault Settings." }
     if let denied = lines.first(where: { $0.lowercased().contains("permission denied") }) { return "Git isn't allowed to open a file it needs. \(denied)" }
     if has("no upstream branch", "no configured push destination", "does not match any", "src refspec") { return "This branch has no remote branch yet. Set the remote and branch in Vault Settings." }
     if has("index.lock", "cannot lock ref") { return "Another git command is using this vault. Try again in a moment." }

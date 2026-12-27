@@ -75,14 +75,6 @@ import XCTest
         XCTAssertFalse(card.texts.contains("Clean"), "\(card.texts)")
         XCTAssertTrue(card.texts.contains { $0.contains("locked.md") }, "git's reason: \(card.texts)")
         XCTAssertFalse(header.contains("Everything is backed up"), "\(header)")
-
-        // git also refuses an ignore list entry that names a file .gitignore already covers: an error, in words.
-        var beta = makeVault("Beta")
-        write(beta, ".gitignore", "local.txt\n"); write(beta, "local.txt")
-        beta = configure(beta) { $0.ignore = ["local.txt"] }
-        let other = currentStatus(beta)
-        XCTAssertEqual(other.state, "error")
-        XCTAssertTrue(other.error?.contains("ignore list") == true, other.error ?? "no error")
     }
 
     func test_S03_menuAndIconAgreeWithCard() {

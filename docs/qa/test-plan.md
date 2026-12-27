@@ -51,7 +51,6 @@ What the card, the menu and the icon say about a vault.
 - Given: a vault with a new file that has mode 000, so `git add` fails.
 - When: it is refreshed.
 - Then: the state is not "clean", the card does not say Clean and the header does not say "backed up".
-- And: an ignore list entry that names a gitignored file (git refuses the add) reads as an error in words, not as clean.
 - Was: `fingerprint` returned nil on any git error and nil meant clean; the status now asks `pendingTree`, which throws, and shows git's reason.
 - Evidence: Core.swift `pendingTree`, `classify`.
 
@@ -190,13 +189,22 @@ The git work itself: nothing lost, nothing forced, true reasons.
 - Discriminates: searching every changed file, or refusing on detached, fails it.
 - Evidence: Dialogs.swift `refuseUnfinished`; Core.swift `unfinishedOperation`.
 
+#### G-06 | P0 | it | GUARD | An ignore entry that `.gitignore` also covers does not stop the add, and excludes exactly what it did
+- Given: a tree with tracked, changed, deleted and new files, submodules and nested repositories; ignore lists with the defaults, wildcards, `**`, a space, brackets, trailing slashes, nested and non-ASCII names.
+- When: each list is staged (all, and tracked only) and listed by status, with the old arguments in a tree without the `.gitignore` line, with today's arguments with the line, and with today's arguments without it.
+- Then: `git add` succeeds and the three lists are identical (with the line: minus what `.gitignore` itself hides); a vault set up like Syncthing's reads pending and Commit & Push lands.
+- Was: every entry was passed as `:(exclude,glob)entry`, whose literal start made `git add` fail: the vault read "Clean" and Commit & Push failed. `excludePatterns` leaves no literal start.
+- And: one accepted difference is pinned: a folder entry with a parent (`deep/sub/`) naming a submodule whose folder was deleted now stages the removal (the old arguments left it out).
+- Discriminates: with the old `pathspec` the `.gitignore` cases fail.
+- Evidence: Core.swift `excludePatterns`.
+
 #### G-07 | P0 | it | GUARD | A state check that fails never reads as clean or backed up
 - Given: a clean, fully pushed vault, and a git that fails one of the status commands at a time, each with its own reason.
 - When: it is refreshed and the card, header, menu title and icon state are read.
 - Then: "Couldn't check this vault." with git's reason on card and menu, icon "error", header not backed up; an earlier failure is kept. No upstream, a detached HEAD, a gone upstream and a folder that is no repository keep their old answers.
 - Was: a failed `rev-list` read as 0 unpushed commits ("Clean", backed up), a failed `rev-parse` as "Not a git repository" or "No commits yet", and others were swallowed.
 - Discriminates: each command fails alone, so one swallowed error shows.
-- Evidence: Core.swift `classify`, `gitAsk`, `unpushed`.
+- Evidence: Core.swift `classify`, `gitAsk`, `commitsAhead`.
 
 #### G-05 | P2 | it | GUARD | A message of only spaces uses the vault's template
 - Given: a vault with a change.
