@@ -7,20 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- **A panel under the menu bar icon.** Click the icon: one line says whether everything is backed up, and each vault has a card with its uncommitted files, unpushed commits, last commit and push, and the buttons to deal with them. A failed commit or push is explained there in plain words. Right-click or Control-click opens the menu, with every command it had.
-
-### Changed
-- A new look for the reminder, the commit and snooze prompts, About and Welcome. "Pushed", "Committed", a failed push and the banner reminder are now the app's own small cards at the top right instead of macOS notifications and alerts, with buttons such as Push Again and Commit….
-- Settings has a sidebar with General and Vaults, in the same look. The same settings as before, and the window now reopens on the page you left.
+## [0.7.0] - 2026-12-27
 
 ### Fixed
-- A vault whose `.gitignore` also lists something on the ignore list (`.stfolder` or `.stversions` with Syncthing, or `.obsidian`) is watched again: it showed "Clean" and Commit & Push failed.
-- The example text in the feedback form's title field is light again.
-- Commit & Push no longer commits conflict markers: during an unresolved merge, cherry-pick or revert conflict, or a rebase, it now refuses and says what to do.
-- A failed commit or push now shows the real reason (nothing to commit, a hook's or the server's own words, a file git can't open), a hook that prints a lot no longer hangs the commit, and a message of only spaces uses your template.
+- **Some vaults said "Clean" while their changes were never saved.** It happened when a folder on the vault's ignore list is in the vault and is also hidden by its `.gitignore`: `.stfolder` or `.stversions` (Syncthing), or the whole `.obsidian` folder. The app then never reminded you and offered no commit. Your files were not touched, but edits you didn't commit some other way are in no commit and on no remote. **Did it hit you?** After the update, click the icon: an affected vault now shows its uncommitted files, and Commit & Push saves them. On an older version, run `git status` in the vault: notes listed there while the app says "Clean" mean yes. Vaults set to stage only files git already tracks were not affected.
+- **Commit & Push during a merge conflict saved the `<<<<<<<` and `>>>>>>>` lines** in your notes, and pushed them. It now refuses while a file still has them, names the file and says what to do. It also refuses during a rebase. To look for old ones, run `git grep -n "^<<<<<<< "` in the vault.
 - A vault git can't read or check (a locked file, for example) is no longer shown as clean: it shows git's reason.
+- A failed commit or push now shows the real reason (nothing to commit, a hook's or the server's own words, a file git can't open), a hook that prints a lot no longer hangs the commit, and a message of only spaces uses your template.
 - The menu and the icon name commits still to push beside changed files, and warn when a branch has no remote branch instead of saying "Clean".
+- The example text in the feedback form's title field is light again.
+
+### Added
+- **A panel under the menu bar icon.** Click the icon: one line says whether everything is backed up, and each vault has a card with its uncommitted files, unpushed commits, last commit and push, and the buttons to deal with them. A failed commit or push is explained there in plain words.
+
+### Changed
+- The menu now opens with a right click or Control-click, with the commands it had.
+- **A new look** for the reminder, the commit and snooze prompts, About and Welcome. "Pushed", "Committed", a failed push and the banner reminder are now the app's own small cards at the top right instead of macOS notifications and alerts, with buttons such as Push Again and Commit….
+- Settings has a sidebar with General and Vaults, in the same look. The same settings as before, and the window now reopens on the page you left.
 
 ## [0.6.2] - 2026-12-25
 

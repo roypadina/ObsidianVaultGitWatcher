@@ -19,7 +19,9 @@ build/ObsidianVaultGitWatcher.app/Contents/MacOS/ObsidianVaultGitWatcher --selft
 ```
 
 Requirements: **macOS 14+** and the Xcode command line tools (`xcode-select --install`).
-No Xcode project and no third-party dependencies: `build.sh` runs `swiftc` over `App/*.swift`.
+No Xcode project: `build.sh` runs `swiftc` over `App/*.swift`. The first build downloads two pinned dependencies into
+`build/`: [Sparkle](https://sparkle-project.org) (in-app updates) and
+[PadinaDesignSystem](https://github.com/roypadina/PadinaDesignSystem) (the look).
 
 To try a change without touching your real vaults, point the app at a throwaway config:
 
