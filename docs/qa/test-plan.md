@@ -232,7 +232,7 @@ To build, smallest first:
 
 | PD | Question | Options | Recommended default (tests assert this) | Scenarios |
 |----|----------|---------|------------------------------------------|-----------|
-| PD-1 | What should Commit & Push do while a merge or rebase has conflicts? | A (today): commit everything and push / B: refuse and say "resolve first" / C: ask first | Answered B for unresolved markers and rebase (owner's coordinator, 2026-12-27) | G-04, S-04 |
+| PD-1 | What should Commit & Push do while a merge or rebase has conflicts? | A (today): commit everything and push / B: refuse and say "resolve first" / C: ask first | Answered B for unresolved markers and rebase (owner, 2026-12-27) | G-04, S-04 |
 
 ## 5. Batches
 
