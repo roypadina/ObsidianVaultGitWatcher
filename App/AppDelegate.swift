@@ -133,7 +133,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let files = active.filter { ["pending", "snoozed"].contains($0.1.state) }.reduce(0) { $0 + $1.1.files }
         if let button = statusItem.button {
             button.image = menuBarImage(for: state)
-            let urgent = active.first { $0.1.state == state && state != "clean" }
+            let urgent = active.first { state != "clean" && Self.iconState([$0]) == state }
             let label = urgent.map { "\(appName): \($0.0.name), \(statusText($0.1))" } ?? "\(appName): all vaults clean"
             button.setAccessibilityLabel(label + ". Right-click or Control-click for the menu")
             // No toolTip: on macOS 27 a status-item tooltip can stick on screen and follow the pointer (stray banner).
@@ -146,7 +146,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// One icon for all vaults: the most urgent state wins.
     static func iconState(_ active: [(Vault, Status)]) -> String {
-        ["pending", "error", "snoozed", "skipped"].first { st in active.contains { $0.1.state == st } } ?? "clean"
+        // a clean vault whose commits go nowhere, or in the middle of a git operation, has a card to fix
+        let states = active.map { $0.1.state == "clean" && ($0.1.noRemoteBranch || $0.1.operation != nil) ? "error" : $0.1.state }
+        return ["pending", "error", "snoozed", "skipped"].first(where: states.contains) ?? "clean"
     }
 
     /// Arms exactly one Timer for the earliest vault's next deadline (see
@@ -197,7 +199,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         for (v, s) in statuses {
             let vaultItem = NSMenuItem(title: "\(v.name) — \(s.map(statusText) ?? "Checking…")", action: nil, keyEquivalent: "")
-            vaultItem.image = NSImage(systemSymbolName: symbolName(for: s?.state ?? "clean"), accessibilityDescription: s?.state)
+            let shown = s.map { Self.iconState([(v, $0)]) }
+            vaultItem.image = NSImage(systemSymbolName: symbolName(for: shown ?? "clean"), accessibilityDescription: shown)
             vaultItem.submenu = vaultMenu(v, s ?? Status())
             menu.addItem(vaultItem)
         }
@@ -249,15 +252,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// A vault's commands: its submenu, and the ⋯ of its card.
     func vaultMenu(_ v: Vault, _ s: Status) -> NSMenu {
         let sub = NSMenu()
-        if ["pending", "snoozed", "skipped"].contains(s.state) {
-            addItem(sub, "Commit & push…", #selector(commitAction), v)
-            let snoozeItem = NSMenuItem(title: "Snooze…", action: nil, keyEquivalent: "")
-            snoozeItem.submenu = snoozeMenu(v)
-            sub.addItem(snoozeItem)
-            addItem(sub, "Skip these changes", #selector(skipAction), v)
+        let busy = store.busy[v.cfg.id]
+        if let busy { // git is at work: like the card, which shows these words and no buttons
+            sub.addItem(withTitle: busy, action: nil, keyEquivalent: "").isEnabled = false
             sub.addItem(.separator())
         }
-        if s.unpushed > 0 {
+        if busy == nil, ["pending", "snoozed", "skipped"].contains(s.state) {
+            addItem(sub, "Commit & push…", #selector(commitAction), v)
+            if s.state != "skipped" {
+                let snoozeItem = NSMenuItem(title: "Snooze…", action: nil, keyEquivalent: "")
+                snoozeItem.submenu = snoozeMenu(v)
+                sub.addItem(snoozeItem)
+                addItem(sub, "Skip these changes", #selector(skipAction), v)
+            }
+            sub.addItem(.separator())
+        }
+        if busy == nil, s.unpushed > 0 {
             addItem(sub, "Push \(s.unpushed) commit\(s.unpushed == 1 ? "" : "s")", #selector(pushAction), v)
             sub.addItem(.separator())
         }
@@ -367,12 +377,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - What a vault's buttons and menu items do
 
-    /// Commit or push off the main thread; the vault's card says so meanwhile. One at a time for a vault.
-    private func run(_ v: Vault, _ doing: String, _ work: @escaping () -> Void) {
-        guard store.busy[v.cfg.id] == nil else { return }
-        store.busy[v.cfg.id] = doing
+    /// Commit or push off the main thread; the vault's card says so meanwhile. One at a time for a vault. A notice or an open menu
+    /// can hold the vault as it was: this acts with today's settings, and not at all once it is removed or switched off.
+    private func run(_ old: Vault, _ doing: (Vault) -> String, _ work: @escaping (Vault) -> Void) {
+        guard let v = store.active.first(where: { $0.cfg.id == old.cfg.id }), store.busy[v.cfg.id] == nil else { return }
+        store.busy[v.cfg.id] = doing(v)
         DispatchQueue.global(qos: .userInitiated).async {
-            work()
+            work(v)
             DispatchQueue.main.async { store.busy[v.cfg.id] = nil; self.refreshDisplay() }
         }
     }
@@ -384,12 +395,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func commit(_ v: Vault, _ msg: String) {
-        run(v, commitWords(v)) { cliCommit(v, msg) }
+        run(v, commitWords) { cliCommit($0, msg) }
     }
 
-    func push(_ v: Vault) { run(v, "Pushing…") { pushNow(v) } }
+    func push(_ v: Vault) { run(v, { _ in "Pushing…" }) { pushNow($0) } }
 
-    func skip(_ v: Vault) { cliSkip(v); refreshDisplay() }
+    // Snooze and skip write the state that a commit in progress writes too: ignored meanwhile.
+    func skip(_ v: Vault) {
+        guard store.busy[v.cfg.id] == nil else { return }
+        cliSkip(v); refreshDisplay()
+    }
 
     func showFolder(_ v: Vault) { NSWorkspace.shared.open(URL(fileURLWithPath: v.path)) }
 
@@ -409,6 +424,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor @objc func commitAction(_ sender: NSMenuItem) { commit(vault(sender)) }
 
     @objc func snoozeFor(_ sender: NSMenuItem) {
+        guard store.busy[vault(sender).cfg.id] == nil else { return }
         cliSnoozeHours(vault(sender), String(Double(sender.tag) / 60))
         refreshDisplay()
     }
@@ -420,6 +436,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // ask again until it is one positive number: cliSnoozeHours would turn "abc" into 1 hour and "0" into now
         while let text = promptText(title: "Snooze \(v.name)", message: message, defaultValue: input, confirm: "Snooze", fieldLabel: "Hours", icon: "clock") {
             if let hours = parseHours(text), hours.count == 1 {
+                guard store.busy[v.cfg.id] == nil else { return }
                 cliSnoozeHours(v, String(hours[0]))
                 refreshDisplay()
                 return
@@ -429,7 +446,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc func snoozeTomorrow(_ sender: NSMenuItem) { cliSnoozeTomorrow(vault(sender)); refreshDisplay() }
+    @objc func snoozeTomorrow(_ sender: NSMenuItem) {
+        guard store.busy[vault(sender).cfg.id] == nil else { return }
+        cliSnoozeTomorrow(vault(sender)); refreshDisplay()
+    }
 
     @objc func skipAction(_ sender: NSMenuItem) { skip(vault(sender)) }
 

@@ -427,12 +427,16 @@ func dueLabel(_ iso: String) -> String {
 /// One line per vault, used by the menu and the Settings list.
 func statusText(_ s: Status) -> String {
     let files = "\(s.files) file\(s.files == 1 ? "" : "s")"
+    let commits = s.unpushed > 0 ? ", \(s.unpushed) commit\(s.unpushed == 1 ? "" : "s") to push" : ""
+    let text: String
     switch s.state {
-    case "clean": return "Clean"
-    case "skipped": return "Skipped changes (\(files))"
-    case "snoozed": return "\(files) uncommitted, snoozed until \(dueLabel(s.due ?? ""))"
+    case "clean": text = s.noRemoteBranch ? "No remote branch, nothing is pushed" : "Clean"
+    case "skipped": text = "Skipped changes (\(files))" + commits
+    case "snoozed": text = "\(files) uncommitted, snoozed until \(dueLabel(s.due ?? ""))" + commits
     case "disabled": return "Not watched"
-    case "error": return s.error ?? "Error"
-    default: return "\(files) uncommitted"
+    case "error": text = s.error ?? "Error" // unpushed commits only: the error says so already
+    default: text = "\(files) uncommitted" + commits
     }
+    guard let operation = s.operation else { return text }
+    return s.state == "clean" ? operation.rawValue : "\(operation.rawValue), \(text)"
 }

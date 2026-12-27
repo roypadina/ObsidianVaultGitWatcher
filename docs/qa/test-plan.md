@@ -55,11 +55,12 @@ What the card, the menu and the icon say about a vault.
 - Was: `fingerprint` returned nil on any git error and nil meant clean; the status now asks `pendingTree`, which throws, and shows git's reason.
 - Evidence: Core.swift `pendingTree`, `classify`.
 
-#### S-03 | P0 | it | XFAIL-S | The menu title and the menu bar icon say what the card says
+#### S-03 | P0 | it | GUARD | The menu title and the menu bar icon say what the card says
 - Given: (a) a clean vault with push on and no upstream; (b) a vault with 2 uncommitted files and 1 unpushed commit.
 - When: card, menu and icon state are built from the same refresh.
 - Then: (a) the menu title is not "Clean" and the icon state is not "clean"; (b) the menu title names both the 2 files and the 1 commit.
-- Today: (a) title "Clean" and icon "all vaults clean" while the card says nothing is pushed; (b) the title names only the files.
+- And: a snoozed and a skipped vault name the commit too; a clean vault on a detached HEAD reads "Detached HEAD" and its icon state is "error".
+- Was: (a) title "Clean" and icon "all vaults clean" while the card said nothing is pushed, (b) the title named only the files; `statusText` and `iconState` now follow the card.
 - Discriminates: a vault with no upstream, and one with files and commits at once.
 - Evidence: Core.swift `statusText`; AppDelegate.swift `show` (icon state).
 - HARNESS: icon state as a static function (harness 5).
@@ -82,11 +83,12 @@ What a press does, when it is offered, and what is said after it.
 - Discriminates: two vaults and a remote hook that counts pushes — a wrong vault or a double run shows.
 - Evidence: Panel.swift `VaultCard.buttons`; AppDelegate.swift `vaultMenu`, `snoozeMenu`, `run`; Notices.swift `Notices.notice`.
 
-#### A-02 | P1 | it | XFAIL-S | The menu offers only what the card offers
+#### A-02 | P1 | it | GUARD | The menu offers only what the card offers
 - Given: (a) a vault with changes while `store.busy` holds "Pushing…"; (b) a skipped vault.
 - When: the card is rendered and `vaultMenu` is built.
 - Then: (a) no enabled Commit, Push, Snooze or Skip item (the card has no such button); (b) no Snooze or Skip item. Open folder, Open in Obsidian and Vault Settings stay.
-- Today: all are offered while busy; a commit message typed there is dropped by `run`'s guard, and a snooze or skip is overwritten when the commit saves its state.
+- And: Skip and Snooze chosen from a menu opened before git started write nothing while it is busy.
+- Was: all were offered while busy and a message typed there was dropped; the menu now shows the busy words instead.
 - Evidence: AppDelegate.swift `vaultMenu`, `run`, `skip`; Commands.swift `cliCommit`; Panel.swift `VaultCard` (`busy`, `s.state != "skipped"`).
 
 #### A-03 | P0 | it | GUARD | A failure stays exactly as long as its problem and never hides a newer one
@@ -96,6 +98,13 @@ What a press does, when it is offered, and what is said after it.
 - Was: (a) an unknown unpushed count read 0 and dropped it, (b) state "error" kept it, (c) nothing cleared it on success, (d) the old failure text replaced the problem; `isOver` and the success path now tie it to its problem.
 - Discriminates: the remote branch, unpushed count, new edit and missing folder each set one case apart.
 - Evidence: Core.swift `VaultFailure.isOver`; Panel.swift `VaultLook.init` (`if let failure`); SupportPrompt.swift `noteGitFailure`.
+
+#### A-04 | P1 | it | GUARD | A notice's Push Again and Commit Again act with the vault's current settings
+- Given: a vault with an unpushed commit, and its "push failed" and "commit failed" notices.
+- When: in Settings the branch changes, then push is switched off, then the vault is switched off, then removed; the notice buttons are pressed after each.
+- Then: the push goes to the new branch only; with push off the commit is not pushed; a switched-off or removed vault is not touched.
+- Was: the notice held the vault as it was when the notice was made; `run` now looks it up by id.
+- Evidence: AppDelegate.swift `run`; Notices.swift `Notices.notice`.
 
 ### G — Commit and push
 

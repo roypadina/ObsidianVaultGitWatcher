@@ -104,6 +104,39 @@ import XCTest
         evidence("then-presses.txt", log.joined(separator: "\n") + "\ngit push runs after two presses: 1 expected\nAlpha after: \(alphaNow())")
     }
 
+    func test_A04_aNoticeActsWithTheVaultsCurrentSettings() {
+        let v = makeVault("Alpha")
+        commitByHand(v, "a.md")
+        let failure = VaultFailure(ofCommit: false, plain: "QA plain", details: "QA details")
+        // Both notices are up while the vault's settings change.
+        let pushAgain = Notices.notice(Notices.Item(.pushFailed(failure, justCommitted: false), v)) {}
+        let commitAgain = Notices.notice(Notices.Item(.commitFailed(failure, message: "QA again"), v)) {}
+        let main = remoteTip(v)
+
+        _ = configure(v) { ($0.remote, $0.branch) = ("origin", "topic") }
+        pushAgain.primary?.run?(); settle()
+        XCTAssertEqual(remoteTip(v), main, "not the branch the vault had when the notice was made")
+        XCTAssertEqual(run(remoteDir(v), ["rev-parse", "topic"]).out, head(v))
+
+        _ = configure(v) { $0.push = false }
+        let pushed = remoteTip(v, "topic")
+        write(v, "b.md")
+        commitAgain.primary?.run?(); settle()
+        XCTAssertEqual(subject(v), "QA again")
+        XCTAssertEqual(remoteTip(v, "topic"), pushed, "push was switched off")
+
+        write(v, "c.md")
+        func now() -> [String] { [head(v), remoteTip(v), remoteTip(v, "topic"), porcelain(v)] }
+        let before = now()
+        _ = configure(v) { ($0.push, $0.remote, $0.branch, $0.enabled) = (true, "", "", false) }
+        pushAgain.primary?.run?(); commitAgain.primary?.run?(); settle()
+        XCTAssertEqual(now(), before, "switched off: nothing")
+        store.config.vaults = []
+        pushAgain.primary?.run?(); commitAgain.primary?.run?(); settle()
+        XCTAssertEqual(now(), before, "removed: nothing")
+        evidence("then-git.txt", "main \(main) untouched; topic got the commit; after switch off and removal \(now())")
+    }
+
     func test_A02_menuOffersOnlyWhatTheCardOffers() {
         let busy = makeVault("Alpha"), skipped = makeVault("Beta")
         commitByHand(busy, "a.md")
@@ -126,12 +159,18 @@ import XCTest
         }
         evidence("then-offered.txt", "while pushing: card \(cards["Alpha"]?.buttons ?? []); menu \(whileBusy)\nskipped: card \(cards["Beta"]?.buttons ?? []); menu \(afterSkip)")
 
-        knownBug("A-02", "the menu offers commit, push, snooze and skip while git is busy") {
-            XCTAssertEqual(whileBusy.filter { title in ["Commit", "Push", "Snooze", "Skip"].contains { title.hasPrefix($0) } }, [])
-        }
-        knownBug("A-02", "the menu offers snooze and skip on a skipped vault") {
-            XCTAssertEqual(afterSkip.filter { $0.hasPrefix("Snooze") || $0.hasPrefix("Skip") }, [])
-        }
+        XCTAssertEqual(whileBusy.filter { title in ["Commit", "Push", "Snooze", "Skip"].contains { title.hasPrefix($0) } }, [])
+        XCTAssertEqual(afterSkip.filter { $0.hasPrefix("Snooze") || $0.hasPrefix("Skip") }, [])
+
+        // A menu opened before git started: its snooze and skip change nothing while git is at work.
+        store.busy = [:]
+        let stale = app.vaultMenu(busy, store.statuses[busy.cfg.id] ?? Status())
+        store.busy[busy.cfg.id] = "Pushing…"
+        choose(stale, "Skip these changes")
+        let snooze = stale.items.first { $0.title == "Snooze…" }?.submenu ?? NSMenu()
+        choose(snooze, "1 hour")
+        choose(snooze, untilLabel(busy.cfg))
+        XCTAssertEqual(loadState(busy), [:], "state written while busy")
     }
 
     func test_A03_failureStaysExactlyAsLongAsItsProblem() {

@@ -100,13 +100,20 @@ import XCTest
         XCTAssertTrue(both.texts.contains("2 uncommitted files") && both.texts.contains("1 commit to push"), "\(both.texts)")
         evidence("then-says.txt", "no remote branch: card \(card.texts); menu \(title); icon \(icon)\nfiles and a commit: card \(both.texts); menu \(betaTitle)")
 
-        knownBug("S-03", "no remote branch: menu and icon say clean") {
-            XCTAssertNotEqual(title, "Alpha — Clean")
-            XCTAssertNotEqual(icon, "clean")
-        }
-        knownBug("S-03", "the menu title names the files only") {
-            XCTAssertTrue(betaTitle.contains("2 files") && betaTitle.contains("1 commit"), betaTitle)
-        }
+        XCTAssertNotEqual(title, "Alpha — Clean")
+        XCTAssertNotEqual(icon, "clean")
+        XCTAssertTrue(betaTitle.contains("2 files") && betaTitle.contains("1 commit"), betaTitle)
+
+        // Snoozed and skipped still name the commit; an otherwise clean vault on a detached HEAD is not "all clean".
+        cliSnoozeHours(beta, "1"); refresh()
+        XCTAssertTrue(menuTitle(beta).contains("snoozed") && menuTitle(beta).contains("1 commit to push"), menuTitle(beta))
+        cliSkip(beta); saveState(beta, ["skipped": loadState(beta)["skipped"] ?? ""]); refresh()
+        XCTAssertTrue(menuTitle(beta).contains("Skipped") && menuTitle(beta).contains("1 commit to push"), menuTitle(beta))
+        let gamma = makeVault("Gamma")
+        sh(dir(gamma), "checkout", "-q", "--detach")
+        refresh()
+        XCTAssertEqual(menuTitle(gamma), "Gamma — Detached HEAD")
+        XCTAssertEqual(AppDelegate.iconState([(gamma, store.statuses[gamma.cfg.id] ?? Status())]), "error")
     }
 
     func test_S04_mergeRebaseAndDetachedHeadAreNamed() {

@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Commit & Push no longer commits conflict markers: during an unresolved merge, cherry-pick or revert conflict, or a rebase, it now refuses and says what to do.
 - A failed commit or push now shows the real reason (nothing to commit, a hook's or the server's own words, a file git can't open), a hook that prints a lot no longer hangs the commit, and a message of only spaces uses your template.
 - A vault git can't read (a locked file, for example) is no longer shown as clean: it shows git's reason.
+- The menu and the icon no longer say all is well when the panel doesn't: they name commits still to push and a missing remote branch, and the menu offers no command while git is busy with that vault.
 
 ## [0.6.2] - 2026-12-25
 

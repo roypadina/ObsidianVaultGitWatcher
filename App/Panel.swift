@@ -405,7 +405,7 @@ struct VaultCard: View {
     let app = AppDelegate(), v = Vault(path: "/x/Notes", statePath: "")
     func titles(_ m: NSMenu) -> [String] { m.items.map { $0.isSeparatorItem ? "-" : ($0.isAlternate ? "⌥" : "") + $0.title } }
     let menu = app.buildMenu([(v, Status(state: "pending", files: 1, unpushed: 2))], supportShowing: false, feedbackShowing: false)
-    precondition(titles(menu) == ["Notes — 1 file uncommitted", "-", "Check for Updates…", "Settings…", "-", "Report a Bug…", "⌥Show Feedback Prompt Now", "Request a Feature…", "-",
+    precondition(titles(menu) == ["Notes — 1 file uncommitted, 2 commits to push", "-", "Check for Updates…", "Settings…", "-", "Report a Bug…", "⌥Show Feedback Prompt Now", "Request a Feature…", "-",
                                   "About \(appName)", "Support on Ko-fi ☕", "⌥Show Support Prompt Now", "Quit \(appName)"], "menu: \(titles(menu))")
     precondition(titles(menu.items[0].submenu!) == ["Commit & push…", "Snooze…", "Skip these changes", "-", "Push 2 commits", "-", "Open vault folder", "Open in Obsidian", "Vault Settings…"], "vault menu")
     precondition(titles(app.snoozeMenu(v)) == ["1 hour", "3 hours", "Custom…", untilLabel(v.cfg)], "snooze menu")
