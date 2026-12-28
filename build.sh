@@ -25,11 +25,11 @@ if [ ! -d "$SPARKLE/Sparkle.framework" ]; then
   rm -f "$SPARKLE.tar.xz"
 fi
 
-# The shared look, a Swift package: the release's sources at one commit, compiled into the app.
-PDS_VERSION=0.1.9
-PDS_COMMIT=c976152edfb2c7cb8cbe44ae4a53858f84cbd69e
+# The shared look, a Swift package: its sources at one commit, compiled into the app.
+PDS_VERSION=b07390a
+PDS_COMMIT=b07390a7792746b31991701069415bf8e1f8c86d
 PDS=build/PadinaDesignSystem-$PDS_VERSION
-[ -d "$PDS" ] || git clone -q --depth 1 --branch "$PDS_VERSION" https://github.com/roypadina/PadinaDesignSystem "$PDS"
+[ -d "$PDS" ] || { git init -q "$PDS" && git -C "$PDS" fetch -q --depth 1 https://github.com/roypadina/PadinaDesignSystem "$PDS_COMMIT" && git -C "$PDS" checkout -q FETCH_HEAD; }
 [ "$(git -C "$PDS" rev-parse HEAD)" = "$PDS_COMMIT" ] || { echo "$PDS is not commit $PDS_COMMIT" >&2; exit 1; }
 
 # macOS 14 is the oldest the Settings window (SwiftUI) supports; matches Info.plist

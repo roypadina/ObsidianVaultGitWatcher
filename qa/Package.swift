@@ -9,11 +9,11 @@ let sparkle = root + "/build/sparkle-2.10.1"
 let package = Package(
     name: "OVGWQA",
     platforms: [.macOS(.v14)],
-    dependencies: [.package(path: "../build/PadinaDesignSystem-0.1.9")],
+    dependencies: [.package(path: "../build/PadinaDesignSystem-b07390a")],
     targets: [
-        .target(name: "OVGWCore", dependencies: [.product(name: "PadinaDesignSystem", package: "PadinaDesignSystem-0.1.9")],
+        .target(name: "OVGWCore", dependencies: [.product(name: "PadinaDesignSystem", package: "PadinaDesignSystem-b07390a")],
                 swiftSettings: [.unsafeFlags(["-F", sparkle])],
                 linkerSettings: [.unsafeFlags(["-F", sparkle, "-Xlinker", "-rpath", "-Xlinker", sparkle]), .linkedFramework("Sparkle")]),
-        .testTarget(name: "OVGWQATests", dependencies: ["OVGWCore", .product(name: "PadinaDesignSystem", package: "PadinaDesignSystem-0.1.9")], swiftSettings: [.unsafeFlags(["-F", sparkle])]),
+        .testTarget(name: "OVGWQATests", dependencies: ["OVGWCore", .product(name: "PadinaDesignSystem", package: "PadinaDesignSystem-b07390a")], swiftSettings: [.unsafeFlags(["-F", sparkle])]),
     ]
 )
