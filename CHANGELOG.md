@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-28
+
 ### Fixed
 - Long vault names and messages can be read in full in the pop-ups: two lines before a closed one cuts them, all of it when open, and the arrow only when there is more to see.
 - A push that gets stuck no longer shows "Pushing…" for ever: after 5 minutes with no progress it is stopped and says so, your commits stay safe, and you can push again. A slow upload that keeps moving is not cut off.
