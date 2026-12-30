@@ -101,7 +101,7 @@ struct SupportBox: View {
 /// The switch with one short line, for the Welcome window.
 @MainActor
 struct UsageDataWelcomeToggle: View {
-    @State private var on = UsageData.enabled
+    @SwiftUI.State private var on = UsageData.enabled  // qualified: this app defines its own `State` (Core.swift)
 
     var body: some View {
         if !UsageData.endpoint().isEmpty {
