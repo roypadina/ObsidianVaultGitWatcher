@@ -24,13 +24,17 @@ enum WelcomeWindow {
                 window = nil
             }
         }
-        if let window { AccessoryWindows.shared.show(window) }
+        if let window {
+            UsageData.holdUntilClosed(window)
+            AccessoryWindows.shared.show(window)
+        }
     }
 }
 
 struct WelcomeView: View {
     let onOpenSettings: () -> Void
     let onDone: () -> Void
+    var loginStatus: Bool?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -50,7 +54,8 @@ struct WelcomeView: View {
                 "Add any Obsidian vault that is a git repository with a remote. Folders you don't add are never touched.")
             row("questionmark.circle", "Icon missing?",
                 "Open the app again from Applications to get Settings. If Show the icon is set to Only when a vault needs attention, the icon hides while every vault is clean.")
-            PDGroup { LaunchAtLoginToggle() }
+            PDGroup { LaunchAtLoginToggle(preview: loginStatus) }
+            UsageDataWelcomeToggle()
             SupportBox()
             HStack {
                 Button("Open Settings", action: onOpenSettings).pdButton(tip: "Add a vault in Settings › Vaults")
@@ -59,7 +64,7 @@ struct WelcomeView: View {
             }
         }
         .padding(24)
-        .frame(width: 440)
+        .frame(width: 480)
         .background(Theme.look.window)
         .sharedLook()
     }
@@ -89,6 +94,26 @@ struct SupportBox: View {
                 Link("Support on Ko-fi ☕", destination: koFiURL).pdButton(tip: "Open Ko-fi in the browser")
             }
             .padding(12).pdCard()
+        }
+    }
+}
+
+/// The switch with one short line, for the Welcome window.
+@MainActor
+struct UsageDataWelcomeToggle: View {
+    @State private var on = UsageData.enabled
+
+    var body: some View {
+        if !UsageData.endpoint().isEmpty {
+            PDGroup {
+                PDToggle("Share anonymous usage data",
+                         caption: "Once a day, with a random ID: app and macOS versions, settings, use counts and which of my other apps are installed. Change it later in Settings › General › Usage Data.",
+                         isOn: Binding(get: { on }, set: {
+                             on = $0
+                             UsageData.enabled = $0
+                         }))
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

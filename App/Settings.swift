@@ -227,15 +227,19 @@ struct GeneralPane: View {
 /// Settings > General and the welcome window: the LaunchAgent switch (not SMAppService: KeepAlive restarts after a crash).
 /// The switch and its help, for a `PDGroup`.
 struct LaunchAtLoginToggle: View {
+    var preview: Bool?
     @SwiftUI.State private var launchAtLogin = false
 
     var body: some View {
-        PDToggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: {
+        PDToggle("Launch at login", isOn: Binding(get: { preview ?? launchAtLogin }, set: {
             LaunchAgent.setEnabled($0)
             launchAtLogin = LaunchAgent.isEnabled
         }))
         // Process.waitUntilExit spins the run loop: never call it while SwiftUI is updating
-        .task { launchAtLogin = await Task.detached { LaunchAgent.isEnabled }.value }
+        .task {
+            guard preview == nil else { return }
+            launchAtLogin = await Task.detached { LaunchAgent.isEnabled }.value
+        }
         LineNote("Starts the app when you log in and restarts it if it crashes. Quit stops it until the next login.")
     }
 }
