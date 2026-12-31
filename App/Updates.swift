@@ -4,6 +4,7 @@ import Sparkle
 @MainActor enum Updates {
     static let notice = UpdateNotice(
         name: "Obsidian Vault Git Watcher", theme: Theme.look,
+        releaseNotes: URL(string: "https://github.com/roypadina/ObsidianVaultGitWatcher/blob/main/CHANGELOG.md")!,
         isBusy: { StatusPanel.shared.isShown || WelcomeWindow.isShowing },
         makeWay: { SupportPrompt.interrupted() },
         userCheck: { updater in StatusPanel.shared.close(); updater.checkForUpdates() })

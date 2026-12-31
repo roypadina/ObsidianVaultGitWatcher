@@ -239,7 +239,7 @@ message. Source builds (without the release relay) open GitHub in your browser i
 
 ## Updating
 
-In **Settings → General → Updates**, choose **Right away**, **Once a week**, **Quietly** or **Never check**. Quietly keeps the offer in Settings and the menu. Use **Check for Updates…** to check now. An in-app
+In **Settings → General → Updates**, choose when a pop-up tells you about a new version: **When it is out**, **Once a week** or **Never**. A new version always shows in Settings and the menu. Turn off **Check for new versions every day** to stop the checks. Use **Check for Updates…** to check now. An in-app
 update needs no `xattr` step. Homebrew users can also run `brew upgrade --cask obsidian-vault-git-watcher`.
 
 Drag a vault pop-up to move it. Use **Snooze** to see a failure or reminder again in 15 minutes, an hour or four hours if it still needs attention.
