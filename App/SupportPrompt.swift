@@ -210,12 +210,21 @@ enum SupportPrompt {
 /// runScheduledCheck runs on the check queue; the bookkeeping lives on the main thread.
 func noteReminder(_ v: Vault, conflict: Bool) { DispatchQueue.main.async { SupportPrompt.reminderShown(v, conflict: conflict) } }
 /// commitAndPush / pushNow worked: what failed before is over (any thread).
-func noteGitSuccess(_ v: Vault) { DispatchQueue.main.async { store.failures[v.cfg.id] = nil } }
+func noteGitSuccess(_ v: Vault) {
+    DispatchQueue.main.async {
+        guard store.activeVault(matching: v) != nil else { return }
+        store.failures[v.cfg.id] = nil
+    }
+}
 /// commitAndPush / pushNow failed (any thread).
 func noteGitFailure(_ v: Vault, commit: Bool, _ details: String) -> VaultFailure {
     usageCount("gitFailures")
     let failure = VaultFailure(ofCommit: commit, plain: plainGitError(details), details: details)
-    DispatchQueue.main.async { SupportPrompt.failed(v); store.failures[v.cfg.id] = failure }
+    DispatchQueue.main.async {
+        guard store.activeVault(matching: v) != nil else { return }
+        SupportPrompt.failed(v)
+        store.failures[v.cfg.id] = failure
+    }
     return failure
 }
 
@@ -255,7 +264,7 @@ enum Theme {
 /// VoiceOver users get the same three actions in the status menu instead.
 @MainActor
 enum SupportPanel {
-    private static var panel: PopupMovePanel?
+    private static var panel: MovablePromptPanel?
     static var isDragging: Bool { panel?.popupMove?.isDragging == true }
     private static var onAnswer: ((SupportPromptState.Answer) -> Void)?
     private static var onClosed: (@MainActor () -> Void)?  // @MainActor = Sendable: close()'s completion captures it
@@ -270,7 +279,7 @@ enum SupportPanel {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(location) }) ?? NSScreen.main else {
             return onClosed()
         }
-        let p = PopupMovePanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        let p = MovablePromptPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
         p.isReleasedWhenClosed = false  // Swift owns it via `panel`
         p.isFloatingPanel = true
         p.level = .floating
@@ -281,17 +290,7 @@ enum SupportPanel {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         let host = NSHostingView(rootView: SupportPromptView(remindersResolved: remindersResolved, vaultsWatched: vaultsWatched))
         p.contentView = host
-        let move = PopupMove()
-        p.popupMove = move
-        move.attach(to: p) { size in
-            let insets = SupportPanel.insets
-            return PopupMove.Card(width: size.width - insets.leading - insets.trailing,
-                                  leftInset: insets.leading, topInset: insets.top)
-        }
-        let size = host.fittingSize
-        let visible = screen.visibleFrame  // card lands 12pt in from the top-right corner (= the insets)
-        p.setFrame(NSRect(x: visible.maxX - size.width, y: visible.maxY - size.height,
-                          width: size.width, height: size.height), display: false)
+        p.place(size: host.fittingSize, insets: SupportPanel.insets, visibleFrame: screen.visibleFrame)
         p.orderFrontRegardless()
         panel = p
         self.onAnswer = onAnswer
@@ -310,7 +309,7 @@ enum SupportPanel {
     static func close() {
         guard let p = panel else { return }
         panel = nil
-        p.popupMove?.detach()
+        p.stopMoving()
         onAnswer = nil
         let closed = onClosed
         onClosed = nil

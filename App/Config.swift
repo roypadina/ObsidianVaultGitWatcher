@@ -227,7 +227,18 @@ final class ConfigStore: ObservableObject {
     let path: String
     var dir: String { (path as NSString).deletingLastPathComponent }
 
-    @Published var config = AppConfig() { didSet { if !reloading { scheduleSave() } } }
+    @Published var config = AppConfig() {
+        didSet {
+            for old in oldValue.vaults where old.enabled {
+                let vault = Vault(old, dir: dir)
+                if activeVault(matching: vault) == nil {
+                    failures[old.id] = nil
+                    onVaultInvalidated?(old.id)
+                }
+            }
+            if !reloading { scheduleSave() }
+        }
+    }
     @Published var statuses: [UUID: Status] = [:] // filled by AppDelegate.refreshDisplay
     @Published var checkedAt: Date? // when the statuses were read
     @Published var failures: [UUID: VaultFailure] = [:] // the last commit or push that failed
@@ -237,6 +248,7 @@ final class ConfigStore: ObservableObject {
     @Published var generation = 0 // bumped when config.json is replaced from outside
 
     var onApply: (() -> Void)?
+    var onVaultInvalidated: ((UUID) -> Void)?
     private(set) var isFirstRun = false // no config.json yet
     private var lastDisk: Data?
     private var needsBackup = false // the file on disk is version 1 or unreadable
@@ -270,6 +282,12 @@ final class ConfigStore: ObservableObject {
     /// Every configured vault, enabled or not.
     var vaults: [Vault] { config.vaults.map { Vault($0, dir: dir) } }
     var active: [Vault] { vaults.filter(\.cfg.enabled) }
+
+    func activeVault(matching original: Vault) -> Vault? {
+        guard let config = vaultConfig(original.cfg.id), config.enabled else { return nil }
+        let current = Vault(config, dir: dir)
+        return current.path == original.path && current.statePath == original.statePath ? current : nil
+    }
 
     func vaultConfig(_ id: UUID) -> VaultConfig? { config.vaults.first { $0.id == id } }
 

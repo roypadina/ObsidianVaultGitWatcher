@@ -36,6 +36,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
 
         store.onApply = { [weak self] in self?.applyConfig() }
+        store.onVaultInvalidated = { id in MainActor.assumeIsolated { Notices.shared.invalidate(id) } }
         watcher.onEvents = { [weak self] in self?.handleEvents($0) }
 
         // ponytail: FSEvents can coalesce or drop events under load; a cheap 30-min
@@ -395,9 +396,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // MARK: - What a vault's buttons and menu items do
 
     /// Commit or push off the main thread; the vault's card says so meanwhile. One at a time for a vault. A notice or an open menu
-    /// can hold the vault as it was: this acts with today's settings, and not at all once it is removed or switched off.
+    /// can hold the vault as it was: use today's settings only if it still points at the same folder and state file.
     private func run(_ old: Vault, _ doing: (Vault) -> String, _ work: @escaping (Vault) -> Void) {
-        guard let v = store.active.first(where: { $0.cfg.id == old.cfg.id }), store.busy[v.cfg.id] == nil else { return }
+        guard let v = store.activeVault(matching: old), store.busy[v.cfg.id] == nil else { return }
         store.busy[v.cfg.id] = doing(v)
         DispatchQueue.global(qos: .userInitiated).async {
             work(v)

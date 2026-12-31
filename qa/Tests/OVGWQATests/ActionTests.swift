@@ -4,6 +4,35 @@ import XCTest
 @testable import OVGWCore
 
 @MainActor final class ActionQATests: AppCase {
+    func testFailureRetriesNeverActOnAReplacementFolder() throws {
+        let original = makeVault("Alpha"), replacement = makeVault("Beta")
+        commitByHand(replacement, "ahead.md")
+        write(replacement, "dirty.md")
+        store.config.vaults.removeAll { $0.id == replacement.cfg.id }
+        let commitFailure = VaultFailure(ofCommit: true, plain: "Commit failed", details: "Original commit failed")
+        let pushFailure = VaultFailure(ofCommit: false, plain: "Push failed", details: "Original push failed")
+        let commit = Notices.notice(.init(.commitFailed(commitFailure, message: "Original message"), original)) {}
+        let push = Notices.notice(.init(.pushFailed(pushFailure, justCommitted: false), original)) {}
+        store.failures[original.cfg.id] = commitFailure
+
+        func snapshot(_ v: Vault) -> [String] { [head(v), remoteTip(v), porcelain(v)] }
+        let before = snapshot(original), replacementBefore = snapshot(replacement)
+        XCTAssertNil(store.changeFolder(original.cfg.id, to: replacement.path))
+        let active = try XCTUnwrap(store.active.first)
+        XCTAssertEqual(active.cfg.id, original.cfg.id)
+        XCTAssertEqual(active.statePath, original.statePath)
+        XCTAssertEqual(active.path, replacement.path)
+        XCTAssertNil(store.activeVault(matching: original))
+        XCTAssertNil(store.failures[original.cfg.id])
+
+        push.primary?.run?()
+        settle()
+        commit.primary?.run?()
+        settle()
+        XCTAssertEqual(snapshot(original), before)
+        XCTAssertEqual(snapshot(replacement), replacementBefore)
+    }
+
     func test_A01_everyButtonDoesItsOneActionOnItsOwnVault() {
         let alpha = makeVault("Alpha"), beta = makeVault("Beta")
         let pushes = box("Beta").appendingPathComponent("pushes.log")

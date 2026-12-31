@@ -7,6 +7,20 @@ final class NoticeTests: XCTestCase {
     private let vault = Vault(path: "/example/Notes", statePath: "/example/state")
     private let now = Date(timeIntervalSince1970: 10_000)
 
+    func testOrdinaryReminderCannotReplaceACurrentSnoozedFailure() {
+        let failure = VaultFailure(ofCommit: true, plain: "Commit failed", details: "Hook failed", at: now)
+        let news = VaultNews.commitFailed(failure, message: "Keep this message")
+        let snooze = Notices.Snooze(item: .init(news, vault), until: now.addingTimeInterval(14_400))
+        XCTAssertTrue(snooze.suppresses(.reminder(files: 3), failure: failure))
+        XCTAssertFalse(snooze.suppresses(.reminder(files: 3), failure: nil))
+        XCTAssertFalse(snooze.suppresses(news, failure: failure))
+        guard case .commitFailed(_, let message) = snooze.news(at: snooze.until,
+            status: Status(state: "pending", files: 3, checked: snooze.until), failure: failure) else {
+            return XCTFail("The original failure should return")
+        }
+        XCTAssertEqual(message, "Keep this message")
+    }
+
     func testSnoozedReminderReturnsOnlyAtExpiryAndWhileDirty() {
         let until = now.addingTimeInterval(900)
         let snooze = Notices.Snooze(item: .init(.reminder(files: 3), vault), until: until)

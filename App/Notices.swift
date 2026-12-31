@@ -63,6 +63,15 @@ final class Notices {
         let item: Item
         let until: Date
 
+        func suppresses(_ news: VaultNews, failure: VaultFailure?) -> Bool {
+            guard case .reminder = news else { return false }
+            switch item.news {
+            case .reminder: return true
+            case .pushFailed(let original, _), .commitFailed(let original, _): return failure?.at == original.at
+            default: return false
+            }
+        }
+
         func news(at now: Date, status: Status, failure: VaultFailure?) -> VaultNews? {
             guard now >= until else { return nil }
             return item.news.afterSnooze(status: status, failure: failure)
@@ -86,8 +95,9 @@ final class Notices {
     var isEmpty: Bool { items.isEmpty }
 
     func show(_ news: VaultNews, _ v: Vault) {
+        guard store.activeVault(matching: v) != nil else { return }
         let id = v.cfg.id
-        if case .reminder = news, let snooze = snoozed[id], case .reminder = snooze.item.news { return }
+        if snoozed[id]?.suppresses(news, failure: store.failures[id]) == true { return }
         snoozed[id] = nil
         // The open panel says it on the vault's card.
         if StatusPanel.shared.isShown { return remove(v) }
@@ -102,6 +112,14 @@ final class Notices {
     func remove(_ v: Vault) {
         items.removeAll { $0.vault.cfg.id == v.cfg.id }
         draw()
+    }
+
+    func invalidate(_ id: UUID) {
+        snoozed[id] = nil
+        if items.contains(where: { $0.vault.cfg.id == id }) {
+            items.removeAll { $0.vault.cfg.id == id }
+            draw()
+        }
     }
 
     static let snoozeOptions: [(label: String, seconds: TimeInterval)] = [
@@ -127,8 +145,9 @@ final class Notices {
     }
 
     private func wake(_ id: UUID, until: Date) {
-        guard snoozed[id]?.until == until else { return }
-        guard let vault = store.active.first(where: { $0.cfg.id == id }),
+        guard let snooze = snoozed[id], snooze.until == until else { return }
+        let original = snooze.item.vault
+        guard let vault = store.activeVault(matching: original),
               let app = NSApp.delegate as? AppDelegate else {
             snoozed[id] = nil
             return
@@ -141,8 +160,7 @@ final class Notices {
             let status = currentStatus(vault)
             DispatchQueue.main.async {
                 guard let self, let entry = self.snoozed[id], entry.until == until else { return }
-                guard let active = store.active.first(where: { $0.cfg.id == id }),
-                      active.path == vault.path, active.statePath == vault.statePath,
+                guard let active = store.activeVault(matching: original),
                       let news = entry.news(at: Date(), status: status, failure: store.failures[id]) else {
                     self.snoozed[id] = nil
                     return
