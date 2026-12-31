@@ -205,7 +205,7 @@ credentials.
 ## Privacy
 
 Your vaults are read and committed on your Mac only. The app's own network calls are: the update
-check (if enabled, it downloads the release feed from GitHub daily or weekly, sending nothing about you), one anonymous usage report a day
+check (if enabled, it downloads the release feed from GitHub once a day, sending nothing about you), one anonymous usage report a day
 (on by default, see below), and a bug report or feature request when you send one. The other traffic
 is the `git push` you configure, to your own remote.
 

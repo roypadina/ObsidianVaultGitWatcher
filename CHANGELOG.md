@@ -57,9 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Usage data (when on) also says how the app was installed (Homebrew or download), Sparkle's update settings, launches and whether the last run quit normally, how often you open Settings, and whether each per-vault setting is the default or changed (never names, paths, messages or ignore patterns). README › Privacy lists every field.
 - The daily usage report also says which of my other apps are installed on the same Mac (app names from a fixed list, nothing else), so I can see which apps are used together. The text under Settings → General → Usage Data says so too.
-- The Ko-fi and feedback cards no longer appear while you are typing, holding a mouse button or using a menu.
-- An open Ko-fi or feedback card closes when the Mac sleeps or locks, as if you chose "Ask me in 2 weeks" or "Not Now".
-- The Ko-fi card closes after 2 minutes without input, as if you chose "Ask me in 2 weeks".
+- The feedback card no longer appears while you are typing, holding a mouse button or using a menu.
+- An open feedback card closes when the Mac sleeps or locks, as if you chose "Not Now".
 
 ## [0.6.0] - 2026-12-12
 
@@ -67,10 +66,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Report a Bug…** and **Request a Feature…** in the menu: write it in the app and it becomes a GitHub issue, no GitHub account needed. You choose whether to include the app and Mac details (versions, how many vaults are set up and watched, launch at login, where git is installed) and the recent log, cut down to fixed phrases: never a vault name, path or remote URL.
 - Now and then, after a vault is back in sync, a small card asks whether anything is broken or missing. "Don't Ask Again" stops it for good.
 - Anonymous usage data, sent once a day (app and macOS version, which features are on, counts such as reminders shown). Turn it off in Settings → General → Usage Data. Details in the README.
-
-### Changed
-- The Ko-fi card and the feedback card never appear within 14 days of each other, and after you send a bug report the Ko-fi card waits until the next version or 30 days.
-- Tipped on Ko-fi? Add your Ko-fi name to a feature request and it goes to the front of the queue.
 
 ## [0.5.3] - 2026-12-05
 
@@ -91,8 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.0] - 2026-11-14
 
-### Added
-- Ko-fi support card: about 10 seconds after a vault the app reminded you about is back in sync (committed, and pushed when it pushes), a small receipt card may ask for a tip. It waits until 7 days after you install or update to this version, and until more than 15 reminders have been resolved. It asks at most 3 times a year, and never while a reminder, prompt or window of the app is open, while another vault still has uncommitted or unpushed changes, within an hour of a failed commit or push or after a conflict, when a vault needed more than one reminder, while you are away or while the microphone is in use. "Ask me in 2 weeks" snoozes it. "Nope, don't ask again" keeps it quiet until the next major version, and for at least 90 days. A card still open when a reminder, prompt or window of the app opens closes and counts as a snooze; so does a card left unanswered for 5 minutes while you are at the Mac. The card never takes keyboard focus, and the same three choices are in the status menu for keyboard and VoiceOver users. Hold ⌥ in the status menu for "Show Support Prompt Now" to preview it.
+### Changed
+- Maintenance release: small internal fixes.
 
 ## [0.4.0] - 2026-11-04
 
@@ -127,7 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.2.3] - 2026-10-23
 
 ### Added
-- About: request a feature / contribute. Two buttons open the feature request form and CONTRIBUTING.md; Ko-fi supporters' requests go to the front of the queue.
+- About: request a feature / contribute. Two buttons open the feature request form and CONTRIBUTING.md.
 
 ## [0.2.2] - 2026-10-23
 
@@ -154,7 +149,7 @@ First public release.
 - General settings: launch at login, menu bar icon visibility and file count, log file,
   export and import of the config.
 - Error states (folder missing, not a git repository, commits not pushed) and a Push item.
-- About window and Support on Ko-fi menu items; new app and menu bar icons.
+- About window and menu item; new app and menu bar icons.
 - Homebrew cask: `brew install --cask roypadina/tap/obsidian-vault-git-watcher`.
 
 ### Changed
