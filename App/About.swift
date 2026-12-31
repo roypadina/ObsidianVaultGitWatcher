@@ -40,7 +40,7 @@ struct AboutView: View {
                 Text("Version \(info["CFBundleShortVersionString"] as? String ?? "dev") (\(info["CFBundleVersion"] as? String ?? "-"))")
                     .font(.callout)
                     .foregroundStyle(Theme.look.secondaryInk)
-                Button("Check for Updates…") { Updates.check() }.pdButton(tip: "Look for a new version now").padding(.top, 4)
+                Button("Check for Updates…") { Updates.notice.checkForUpdates() }.pdButton(tip: "Look for a new version now").padding(.top, 4)
             }
 
             VStack(spacing: 8) {

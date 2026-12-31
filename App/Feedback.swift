@@ -108,7 +108,7 @@ enum FeedbackPrompt {
 
     /// Settings snapshot for the daily usage report: booleans, enums and buckets only. Never a vault name,
     /// path, remote, branch, commit message or the log file's location.
-    static func usageSettings(_ c: AppConfig, launchAtLogin: Bool, updateChecks: Bool) -> [String: String] {
+    static func usageSettings(_ c: AppConfig, launchAtLogin: Bool, updateChecks: String) -> [String: String] {
         func share(_ n: Int) -> String { n == 0 ? "none" : n == c.vaults.count ? "all" : "some" }
         let vs = c.vaults
         return [
@@ -124,7 +124,7 @@ enum FeedbackPrompt {
             "fileCount": String(c.showFileCount),
             "customLog": String(c.logFile != AppConfig().logFile),
             "launchAtLogin": String(launchAtLogin),
-            "updateChecks": String(updateChecks),
+            "updateChecks": updateChecks,
             "vaultNamed": String(vs.contains { !$0.name.isEmpty }),
             "timeCustom": String(vs.contains { $0.reminderTime != "10:00" }),
             "daysCustom": String(vs.contains { Set($0.reminderDays) != Set(1...7) }),
@@ -140,7 +140,7 @@ enum FeedbackPrompt {
     static func sendIfDue() {
         UsageData.sendIfDue(installDate: defaults.object(forKey: "supportInstallDate") as? Date,
                             settings: usageSettings(store.config, launchAtLogin: LaunchAgent.isInstalled,
-                                                    updateChecks: Updates.controller.updater.automaticallyChecksForUpdates))
+                                                    updateChecks: UpdatePreferences.usageValue(info: Bundle.main.infoDictionary ?? [:], defaults: defaults)))
     }
 }
 
@@ -223,7 +223,7 @@ func feedbackSelftest() {
     c.vaults[0].remote = "git@example.org:me/private.git"
     c.vaults[0].name = "Diary"
     c.logFile = "/Users/x/private.log"
-    let u = MainActor.assumeIsolated { FeedbackPrompt.usageSettings(c, launchAtLogin: true, updateChecks: false) }
+    let u = MainActor.assumeIsolated { FeedbackPrompt.usageSettings(c, launchAtLogin: true, updateChecks: "never") }
     precondition(Set(u.keys) == ["vaults", "watched", "push", "banner", "trackedOnly", "quietDefault", "customRemote", "obsidianLink",
                                  "iconWhenNeeded", "fileCount", "customLog", "launchAtLogin", "updateChecks", "vaultNamed", "timeCustom",
                                  "daysCustom", "snoozeCustom", "commitMsgCustom", "ignoreCustom", "quietMins"], "usage settings keys")

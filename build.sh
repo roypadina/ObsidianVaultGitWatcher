@@ -54,6 +54,7 @@ if [ -n "${FEEDBACK_ENDPOINT:-}" ]; then
 fi
 echo "FeedbackEndpoint: ${FEEDBACK_ENDPOINT:-none (reports open GitHub in the browser, no usage data)}"
 cp Assets/icons/AppIcon.icns Assets/icons/menubar.png Assets/icons/menubar@2x.png "$APP/Contents/Resources/"
+cp CHANGELOG.md "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Frameworks"
 ditto "$SPARKLE/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"  # ditto keeps its symlinks
 
@@ -94,8 +95,8 @@ if [ "$1" = "dist" ]; then
     VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist)
     D=$(mktemp -d)
     cp "dist/$APP_NAME.zip" "$D/"
-    # This version's CHANGELOG section becomes the update prompt's release notes.
-    awk -v v="## [$VER]" 'index($0, v) == 1 {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > "$D/$APP_NAME.md"
+    # Include the offered release and its history so the app can show every change since the installed version.
+    awk -v v="## [$VER]" 'index($0, v) == 1 {f=1} /^\[[^]]+\]:/ {next} f' CHANGELOG.md > "$D/$APP_NAME.md"
     rm -f dist/appcast.xml  # generate_appcast merges into an existing file
     "$SPARKLE/bin/generate_appcast" --embed-release-notes \
       --download-url-prefix "https://github.com/roypadina/ObsidianVaultGitWatcher/releases/download/v$VER/" \

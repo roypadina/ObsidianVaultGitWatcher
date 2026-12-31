@@ -6,7 +6,7 @@
 import Cocoa
 import PadinaDesignSystem
 
-class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The app is up: news becomes a notice. False in the command-line flags.
     static var isRunning = false
     lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -271,6 +271,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             addItem(sub, "Push \(s.unpushed) commit\(s.unpushed == 1 ? "" : "s")", #selector(pushAction), v)
             sub.addItem(.separator())
         }
+        MainActor.assumeIsolated {
+            if Notices.shared.canSnooze(v.cfg.id) {
+                let item = NSMenuItem(title: "Snooze pop-up", action: nil, keyEquivalent: "")
+                let choices = NSMenu()
+                for option in Notices.snoozeOptions {
+                    addItem(choices, option.label, #selector(snoozeNotice), v).tag = Int(option.seconds)
+                }
+                item.submenu = choices
+                sub.addItem(item)
+                sub.addItem(.separator())
+            }
+        }
         addItem(sub, "Open vault folder", #selector(openFolder), v)
         addItem(sub, "Open in Obsidian", #selector(openObsidian), v)
         addItem(sub, "Vault Settings…", #selector(openSettings), v)
@@ -305,7 +317,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         preview.isAlternate = true
     }
 
-    @objc func checkForUpdates() { closePanel(); MainActor.assumeIsolated { Updates.check() } }  // menu actions run on main
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(checkForUpdates) { return MainActor.assumeIsolated { Updates.canCheck } }
+        return true
+    }
+
+    @objc func checkForUpdates() { MainActor.assumeIsolated { Updates.check() } }  // menu actions run on main
 
     /// Menu item whose action gets its vault back via representedObject.
     @discardableResult
@@ -422,6 +439,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor @objc func commitAction(_ sender: NSMenuItem) { commit(vault(sender)) }
+
+    @MainActor @objc func snoozeNotice(_ sender: NSMenuItem) {
+        Notices.shared.snooze(vault(sender).cfg.id, for: TimeInterval(sender.tag))
+    }
 
     @objc func snoozeFor(_ sender: NSMenuItem) {
         guard store.busy[vault(sender).cfg.id] == nil else { return }

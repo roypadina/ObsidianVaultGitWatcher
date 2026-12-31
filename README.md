@@ -205,8 +205,7 @@ credentials.
 ## Privacy
 
 Your vaults are read and committed on your Mac only. The app's own network calls are: the update
-check (it asks once, on its second launch, whether to check automatically; with your yes it downloads
-the release feed from GitHub once a day, sending nothing about you), one anonymous usage report a day
+check (if enabled, it downloads the release feed from GitHub daily or weekly, sending nothing about you), one anonymous usage report a day
 (on by default, see below), and a bug report or feature request when you send one. The other traffic
 is the `git push` you configure, to your own remote.
 
@@ -240,9 +239,10 @@ message. Source builds (without the release relay) open GitHub in your browser i
 
 ## Updating
 
-The app asks once whether to check for updates automatically; with your yes it checks once a day and asks before
-installing a new version (**Check for Updates…** in the About window or Settings → About checks now). An in-app
+In **Settings → General → Updates**, choose **Right away**, **Once a week**, **Quietly** or **Never check**. Quietly keeps the offer in Settings and the menu. Use **Check for Updates…** to check now. An in-app
 update needs no `xattr` step. Homebrew users can also run `brew upgrade --cask obsidian-vault-git-watcher`.
+
+Drag a vault pop-up to move it. Use **Snooze** to see a failure or reminder again in 15 minutes, an hour or four hours if it still needs attention.
 
 ## Build from source
 

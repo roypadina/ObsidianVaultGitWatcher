@@ -10,6 +10,19 @@ enum VaultNews {
     case reminder(files: Int)
 
     var isFailure: Bool { switch self { case .pushFailed, .commitFailed: true; default: false } }
+    var canSnooze: Bool { switch self { case .reminder: true; default: isFailure } }
+
+    func afterSnooze(status: Status, failure: VaultFailure?) -> VaultNews? {
+        guard !status.unusable, status.state != "disabled" else { return nil }
+        switch self {
+        case .reminder:
+            return status.files > 0 && status.state != "skipped" ? .reminder(files: status.files) : nil
+        case .pushFailed(let original, _), .commitFailed(let original, _):
+            return failure?.at == original.at && !original.isOver(status) ? self : nil
+        default:
+            return nil
+        }
+    }
 
     /// For the command-line flags, which show no windows.
     var line: String {
@@ -46,19 +59,40 @@ final class Notices {
     }
 
     private(set) var items: [Item] = []
-    private var panel: NSPanel?
+    struct Snooze {
+        let item: Item
+        let until: Date
+
+        func news(at now: Date, status: Status, failure: VaultFailure?) -> VaultNews? {
+            guard now >= until else { return nil }
+            return item.news.afterSnooze(status: status, failure: failure)
+        }
+    }
+
+    private var snoozed: [UUID: Snooze] = [:]
+    private var panel: PopupMovePanel?
+    private var move = PopupMove()
     private var timer: Timer?
     private let floats = PDFloatPanels(theme: Theme.look)
     private let block = PDNoticeBlock(compact: true)
     private var pinned = false, overCard = false, overMenu = false
 
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.draw() } }
+    }
+
     var isEmpty: Bool { items.isEmpty }
 
     func show(_ news: VaultNews, _ v: Vault) {
+        let id = v.cfg.id
+        if case .reminder = news, let snooze = snoozed[id], case .reminder = snooze.item.news { return }
+        snoozed[id] = nil
         // The open panel says it on the vault's card.
         if StatusPanel.shared.isShown { return remove(v) }
         SupportPrompt.interrupted()
-        items.removeAll { $0.vault.statePath == v.statePath }
+        items.removeAll { $0.vault.cfg.id == id }
         items.insert(Item(news, v), at: 0)
         pinned = false
         AccessibilityNotification.Announcement(Self.notice(items[0], close: {}).spoken).post() // VoiceOver doesn't notice a window that is never key
@@ -66,19 +100,93 @@ final class Notices {
     }
 
     func remove(_ v: Vault) {
-        items.removeAll { $0.vault.statePath == v.statePath }
+        items.removeAll { $0.vault.cfg.id == v.cfg.id }
         draw()
+    }
+
+    static let snoozeOptions: [(label: String, seconds: TimeInterval)] = [
+        ("15 minutes", 900), ("1 hour", 3_600), ("4 hours", 14_400),
+    ]
+
+    func canSnooze(_ id: UUID) -> Bool { items.contains { $0.vault.cfg.id == id && $0.news.canSnooze } }
+
+    // shortcut: Snoozing the pop-up leaves the vault’s own reminder and failure state alone.
+    func snooze(_ id: UUID, for seconds: TimeInterval) {
+        guard let item = items.first(where: { $0.vault.cfg.id == id && $0.news.canSnooze }) else { return }
+        let until = Date().addingTimeInterval(seconds)
+        snoozed[id] = Snooze(item: item, until: until)
+        remove(item.vault)
+        scheduleWake(id, until: until, at: until)
+    }
+
+    private func scheduleWake(_ id: UUID, until: Date, at date: Date) {
+        let timer = Timer(fire: date, interval: 0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.wake(id, until: until) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func wake(_ id: UUID, until: Date) {
+        guard snoozed[id]?.until == until else { return }
+        guard let vault = store.active.first(where: { $0.cfg.id == id }),
+              let app = NSApp.delegate as? AppDelegate else {
+            snoozed[id] = nil
+            return
+        }
+        if StatusPanel.shared.isShown || store.busy[id] != nil {
+            scheduleWake(id, until: until, at: Date().addingTimeInterval(2))
+            return
+        }
+        app.statusQueue.async { [weak self] in
+            let status = currentStatus(vault)
+            DispatchQueue.main.async {
+                guard let self, let entry = self.snoozed[id], entry.until == until else { return }
+                guard let active = store.active.first(where: { $0.cfg.id == id }),
+                      active.path == vault.path, active.statePath == vault.statePath,
+                      let news = entry.news(at: Date(), status: status, failure: store.failures[id]) else {
+                    self.snoozed[id] = nil
+                    return
+                }
+                if case .reminder = news, active.cfg.notify != .banner {
+                    self.snoozed[id] = nil
+                    return
+                }
+                if StatusPanel.shared.isShown || store.busy[id] != nil {
+                    self.scheduleWake(id, until: until, at: Date().addingTimeInterval(2))
+                    return
+                }
+                self.snoozed[id] = nil
+                self.show(news, active)
+            }
+        }
+    }
+
+    static let card = PopupMove.Card(width: PDNoticeStyle.width, leftInset: PDNoticeStyle.group.inset)
+
+    static func layout(in screen: NSRect, move: PopupMove) -> (frame: NSRect, room: CGFloat) {
+        let size = PDNoticeStyle.group.windowSize
+        let fallback = max(0, screen.height - 24)
+        let inset = PDNoticeStyle.group.inset
+        let room = move.roomBelow(fallback, card: card, bottomMargin: 12)
+        let height = min(size.height, max(56 + inset, room))
+        let frame = NSRect(x: screen.maxX - size.width + 12, y: screen.maxY - height - 12, width: size.width, height: height)
+        return (move.placed(frame, card: card), height - inset)
     }
 
     private func draw() {
         guard !items.isEmpty else { return hide() }
+        let screen = panel?.screen ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        guard let screen = screen?.visibleFrame else { return }
+        let layout = Self.layout(in: screen, move: move)
+        block.room = layout.room
         let host: PDFirstMouseHostingView<AnyView>
-        if let panel { host = panel.contentView as! PDFirstMouseHostingView<AnyView> } else {
-            let mouse = NSEvent.mouseLocation
-            guard let screen = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame else { return }
-            let most = PDNoticeStyle.group.windowSize, size = CGSize(width: most.width, height: min(most.height, screen.height - 24))
-            let p = NSPanel(contentRect: NSRect(x: screen.maxX - size.width + 12, y: screen.maxY - size.height - 12, width: size.width, height: size.height),
-                            styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        let isNew = panel == nil
+        if let panel {
+            host = panel.contentView as! PDFirstMouseHostingView<AnyView>
+            if panel.frame != layout.frame { move.setFrame(layout.frame, on: panel) }
+        } else {
+            let p = PopupMovePanel(contentRect: layout.frame,
+                                   styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
             p.isReleasedWhenClosed = false
             p.level = .statusBar
             p.hidesOnDeactivate = false
@@ -86,22 +194,25 @@ final class Notices {
             p.backgroundColor = .clear
             p.isOpaque = false
             p.hasShadow = false // the card draws its own
-            p.isMovableByWindowBackground = true
             host = PDFirstMouseHostingView(rootView: AnyView(EmptyView()))
             host.sizingOptions = [] // the window keeps its size, the card opens inside it
             p.contentView = host
-            block.room = size.height - PDNoticeStyle.group.inset
+            p.popupMove = move
+            move.attach(to: p, card: { _ in Self.card }, onDragChange: { [weak self] dragging in
+                if !dragging { self?.draw() }
+            })
             panel = p
-            p.orderFrontRegardless()
             floats.attach(p) { [weak self] in self?.overMenu = $0 }
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         }
         host.rootView = AnyView(Self.view(items, block: block, pinned: pinned, close: { [weak self] in self?.remove($0) }, pin: { [weak self] in self?.pinned.toggle(); self?.draw() },
-                                          hover: { [weak self] in self?.overCard = $0 }).environment(\.pdFloats, floats.floats))
+                                          hover: { [weak self] in self?.overCard = $0 },
+                                          snooze: { [weak self] in self?.snooze($0.vault.cfg.id, for: $1) }).environment(\.pdFloats, floats.floats))
+        if isNew { panel?.orderFrontRegardless() }
     }
 
     private func tick() {
-        guard !overCard, !overMenu, !pinned, SupportPrompt.idleSeconds() < 60 else { return }
+        guard !overCard, !overMenu, !pinned, !move.isDragging, SupportPrompt.idleSeconds() < 60 else { return }
         for i in items.indices { items[i].left? -= 1 }
         guard items.contains(where: { $0.left ?? 1 <= 0 }) else { return }
         items.removeAll { $0.left ?? 1 <= 0 }
@@ -114,6 +225,8 @@ final class Notices {
         (pinned, overCard, overMenu) = (false, false, false)
         guard let p = panel else { return }
         panel = nil
+        move.detach()
+        move = PopupMove()
         floats.detach(p)
         p.contentView = nil // a hidden panel keeps rendering otherwise
         p.close()
@@ -122,8 +235,8 @@ final class Notices {
     // MARK: what they say
 
     static func view(_ items: [Item], block: PDNoticeBlock, pinned: Bool = false, open: Bool = false, close: @escaping (Vault) -> Void = { _ in }, pin: @escaping () -> Void = {},
-                     hover: @escaping (Bool) -> Void = { _ in }) -> some View {
-        var rows = items.map { item in notice(item) { close(item.vault) } }
+                     hover: @escaping (Bool) -> Void = { _ in }, snooze: @escaping (Item, TimeInterval) -> Void = { _, _ in }) -> some View {
+        var rows = items.map { item in notice(item, snooze: { snooze(item, $0) }) { close(item.vault) } }
         let view: PDNoticeView
         if items.count == 1 {
             if rows[0].title == rows[0].headline { rows[0].title = nil } // the card's headline has said it
@@ -138,8 +251,13 @@ final class Notices {
         return view.environment(\.pdTheme, Theme.look)
     }
 
-    static func notice(_ item: Item, close: @escaping () -> Void) -> PDNotice {
+    static func notice(_ item: Item, snooze: ((TimeInterval) -> Void)? = nil, close: @escaping () -> Void) -> PDNotice {
         let v = item.vault
+        let snoozeAction = snooze.map { snooze in
+            PDNoticeAction("Snooze", display: .title, tip: "Show this pop-up again later", menu: snoozeOptions.map { option in
+                PDMenuItem(option.label) { snooze(option.seconds) }
+            })
+        }
         func made(_ state: String, _ role: PDRole, _ symbol: String, _ headline: String) -> PDNotice {
             var n = PDNotice(state, role: role, symbol: symbol)
             (n.headline, n.title, n.id) = (headline, headline, v.statePath)
@@ -155,6 +273,7 @@ final class Notices {
             n.primary = PDNoticeAction(again, symbol: "arrow.clockwise", prominent: true, tip: tip) { close(); (NSApp.delegate as? AppDelegate).map(run) }
             n.actions = [PDNoticeAction("Copy Details", tip: "Copy what git said") { copyText(f.details) },
                          PDNoticeAction("Vault Settings…", tip: "Open this vault's settings") { close(); (NSApp.delegate as? AppDelegate)?.vaultSettings(v) }]
+            if let snoozeAction { n.actions.append(snoozeAction) }
             return n
         }
         switch item.news {
@@ -172,8 +291,9 @@ final class Notices {
             return failed("Couldn't commit \(v.name)", f, again: "Commit Again", tip: "Try the commit again, with the same message") { $0.commit(v, message) }
         case .reminder(let files):
             var n = made("Reminder", .turn, "tray.full.fill", "\(v.name): \(files) file\(files == 1 ? "" : "s") uncommitted")
-            n.behavior = .neverOpens
+            n.behavior = .alwaysOpen
             n.primary = PDNoticeAction("Commit…", symbol: "checkmark", prominent: true, tip: "Write a message and commit", short: "Commit…") { close(); (NSApp.delegate as? AppDelegate)?.commit(v) }
+            if let snoozeAction { n.actions.append(snoozeAction) }
             return n
         }
     }

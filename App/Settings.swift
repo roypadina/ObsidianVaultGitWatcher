@@ -161,7 +161,6 @@ struct GeneralPane: View {
                                 .foregroundStyle(Theme.look.secondaryInk)
                         }
                         Spacer()
-                        Button("Check for Updates…") { Updates.check() }.pdButton(small: true, tip: "Look for a new version now")
                     }
                 }
                 buttonRow {
@@ -170,6 +169,7 @@ struct GeneralPane: View {
                     Button("Support on Ko-fi ☕") { NSWorkspace.shared.open(koFiURL) }.pdButton(.filled, small: true, tip: "Open Ko-fi in the browser")
                 }
             }
+            UpdateSettingsGroup(notice: Updates.notice)
         }
         .onAppear { usageData = UsageData.enabled }
     }
