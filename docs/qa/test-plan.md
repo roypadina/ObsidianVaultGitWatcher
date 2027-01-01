@@ -288,6 +288,9 @@ The git work itself: nothing lost, nothing forced, true reasons.
 #### H-09 | P1 | it | GUARD | Update events stay with the offered version
 - The update entry records shown, Later, shown again, closed and What’s New. Only the version still offered has a What’s New button.
 
+#### H-10 | P0 | it | GUARD | History stays with its folder and push target, and out of the vaults
+- Another remote or another folder behind the same state file gives another reference. With the config folder inside a watched vault, or another app file of that name, nothing is written to disk.
+
 ## 3. Harness
 
 Rules for every test:

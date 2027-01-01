@@ -455,20 +455,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Asks for the message first.
     @MainActor func commit(_ v: Vault) { promptCommit(v) }
 
-    @MainActor func promptCommit(_ v: Vault, onShow: () -> Void = {}, stillCurrent: ((Vault) -> Bool)? = nil) {
+    @MainActor func promptCommit(_ v: Vault, onShow: () -> Void = {}) {
         guard let msg = promptText(title: "Commit \(v.name) changes", message: "Commit message (empty: \"\(v.cfg.commitMessage)\"):", defaultValue: "", confirm: "Commit", fieldLabel: "Commit message", icon: "checkmark", onShow: onShow) else { return }
-        if let stillCurrent {
-            run(v, commitWords) { if stillCurrent($0) { cliCommit($0, msg) } }
-        } else {
-            commit(v, msg)
-        }
-    }
-
-    func retryPushFromHistory(_ v: Vault, head: String) {
-        run(v, { _ in "Pushing…" }) {
-            guard let current = try? git($0, ["rev-parse", "--verify", "HEAD"]), VaultNotices.headRef(current) == head else { return }
-            pushNow($0)
-        }
+        commit(v, msg)
     }
 
     func commit(_ v: Vault, _ msg: String) {

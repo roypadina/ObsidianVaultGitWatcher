@@ -209,8 +209,9 @@ check (if enabled, it downloads the release feed from GitHub once a day, sending
 (on by default, see below), and a bug report or feature request when you send one. The other traffic
 is the `git push` you configure, to your own remote.
 
-Notification History is a file on your Mac, `notices.jsonl` beside the config file. It holds the vault's name, the kind of notice, times and
-what you clicked. It never holds commit messages, file names, folders, remotes or what git said.
+Notification History is a file on your Mac, `notices.jsonl` beside the config file. It holds the vault's name as the app shows it, the kind of
+notice, times and what you clicked. It never holds commit messages, file names, paths, remotes or what git said. With a config file inside a
+watched vault the history stays in memory only, so that it never becomes a change of the vault.
 
 **Usage data (on by default).** Once a day the app sends one anonymous report, so I can see which
 versions and features are used and what to fix next. It never holds vault names, paths, remote URLs,

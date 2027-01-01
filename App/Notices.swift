@@ -143,8 +143,10 @@ final class Notices: ObservableObject {
             }
         }
 
-        func waking(with news: VaultNews, vault: Vault) -> Item {
-            Item(news, vault, id: item.id, entry: item.entry)
+        /// The same entry while it is about the same changes; else a new one, and `show` is told that it replaces the old.
+        func waking(with news: VaultNews, vault: Vault, changes: String?) -> Item {
+            if case .reminder = news, changes != item.entry.refs["changes"] { return Item(news, vault, changes: changes) }
+            return Item(news, vault, id: item.id, entry: item.entry)
         }
 
         func news(at now: Date, status: Status, failure: VaultFailure?) -> VaultNews? {
@@ -266,7 +268,7 @@ final class Notices: ObservableObject {
                 }
                 guard let news = entry.news(at: Date(), status: status, failure: store.failures[id]) else {
                     self.snoozed[id] = nil
-                    self.history?.record(entry.item.id, .clean)
+                    self.history?.record(entry.item.id, status.state == "skipped" ? .skipped : .clean)
                     return
                 }
                 if case .reminder = news, active.cfg.notify != .banner {
@@ -279,7 +281,9 @@ final class Notices: ObservableObject {
                     return
                 }
                 self.snoozed[id] = nil
-                self.show(entry.waking(with: news, vault: active))
+                let item = entry.waking(with: news, vault: active, changes: status.changeRef)
+                if item.id != entry.item.id { self.history?.record(entry.item.id, .replaced) }
+                self.show(item)
             }
         }
     }

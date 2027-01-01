@@ -64,7 +64,7 @@ final class HistoryTests: AppCase {
         let until = date.addingTimeInterval(900)
         let snooze = Notices.Snooze(item: original, until: until)
         let news = try XCTUnwrap(snooze.news(at: until, status: Status(state: "pending", files: 3), failure: nil))
-        let returning = snooze.waking(with: news, vault: example)
+        let returning = snooze.waking(with: news, vault: example, changes: "tree")
         history.shown(original.entry, at: date)
         history.record(original.id, .snoozed(until), at: date)
         history.shown(returning.entry, at: until)
@@ -79,6 +79,27 @@ final class HistoryTests: AppCase {
         entry = try XCTUnwrap(history.history.loadNow().entries.only)
         XCTAssertEqual(entry.id, original.id)
         XCTAssertEqual(entry.steps.map(\.what), [.shown])
+
+        // Back with other changes than it was put off with: another entry, whose Commit… is about what it shows.
+        let changed = snooze.waking(with: .reminder(files: 4), vault: example, changes: "other tree")
+        XCTAssertNotEqual(changed.id, original.id)
+        XCTAssertEqual(changed.entry.refs["changes"], "other tree")
+    }
+
+    func test_H10_refsAndFileLocation() {
+        var vault = example
+        let head = VaultNotices.headRef("abc", vault), changes = VaultNotices.changeRef(base: "a", tree: "b", vault)
+        vault.cfg.remote = "elsewhere"
+        XCTAssertNotEqual(VaultNotices.headRef("abc", vault), head, "another place to push to")
+        XCTAssertEqual(VaultNotices.changeRef(base: "a", tree: "b", vault), changes)
+        let moved = Vault(path: "/Example/Other", statePath: vault.statePath)
+        XCTAssertNotEqual(VaultNotices.changeRef(base: "a", tree: "b", moved), changes, "another folder")
+
+        XCTAssertEqual(VaultNotices.file(in: "/Example/config", avoiding: [], vaults: ["/Example/Notes"])?.path, "/Example/config/notices.jsonl")
+        XCTAssertNil(VaultNotices.file(in: "/Example/Notes/config", avoiding: [], vaults: ["/Example/Notes"]), "it would be committed")
+        XCTAssertNil(VaultNotices.file(in: "/Example/Notes", avoiding: [], vaults: ["/Example/Notes"]))
+        XCTAssertNotNil(VaultNotices.file(in: "/Example/Notes2", avoiding: [], vaults: ["/Example/Notes"]))
+        XCTAssertNil(VaultNotices.file(in: "/Example/config", avoiding: ["/Example/config/notices.jsonl"]), "the log file")
     }
 
     @MainActor
@@ -110,6 +131,7 @@ final class HistoryTests: AppCase {
         var moved = dirty; (moved.changeRef, moved.headRef) = ("other tree", "other head")
         var skipped = dirty; skipped.state = "skipped"
         var disabled = vault; disabled.cfg.enabled = false
+        XCTAssertEqual(live(commit, skipped, failure: commitFailure).why, "You skipped these changes.")
         let otherFolder = Vault(path: "/Example/Other", statePath: vault.statePath)
         let results = [
             (live(push, dirty, failure: newer), "An older problem. The vault's card shows how it is now."),
@@ -185,6 +207,17 @@ final class HistoryTests: AppCase {
         runScheduledCheck(vault)
         XCTAssertEqual(restarted.history.loadNow().entries.only?.steps.last?.code, "clean")
         XCTAssertTrue(loadState(vault).isEmpty)
+
+        // Skipped from the menu or the command line: that is how it ended.
+        write(vault, "More.md")
+        let skipped = Notices.Item(.reminder(files: 1), vault, changes: currentStatus(vault).changeRef)
+        restarted.shown(skipped.entry, code: "dialog", at: date)
+        var later = ["skipped": try XCTUnwrap(fingerprint(vault))]
+        VaultNotices.DialogSnooze(id: skipped.id, changes: nil).save(in: &later)
+        saveState(vault, later)
+        runScheduledCheck(vault)
+        XCTAssertEqual(restarted.history.loadNow().entries.first { $0.id == skipped.id }?.steps.last?.code, "skipped")
+        XCTAssertNil(loadState(vault)["notice"])
     }
 
     @MainActor

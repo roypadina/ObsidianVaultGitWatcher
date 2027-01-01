@@ -228,7 +228,7 @@ func parseConfig(_ data: Data) throws -> AppConfig {
 final class ConfigStore: ObservableObject {
     let path: String
     var dir: String { (path as NSString).deletingLastPathComponent }
-    lazy var notices = VaultNotices(url: VaultNotices.file(in: dir, avoiding: [path] + vaults.map(\.statePath)))
+    lazy var notices = VaultNotices(url: VaultNotices.file(in: dir, avoiding: [path, expand(config.logFile)] + vaults.map(\.statePath), vaults: vaults.map(\.path)))
 
     @Published var config = AppConfig() {
         didSet {

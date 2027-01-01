@@ -39,7 +39,10 @@ final class VaultNotices: Sendable {
 
     init(url: URL?) { history = NoticeHistory(url: url) }
 
-    static func file(in dir: String, avoiding paths: [String]) -> URL? {
+    /// nil: kept in memory only. Another file of the app has that name, or the folder is part of a watched vault, where the next commit would take it along.
+    static func file(in dir: String, avoiding paths: [String], vaults: [String] = []) -> URL? {
+        let folder = URL(fileURLWithPath: dir).resolvingSymlinksInPath().path.lowercased() + "/"
+        guard !vaults.contains(where: { folder.hasPrefix(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path.lowercased() + "/") }) else { return nil }
         let url = URL(fileURLWithPath: dir).appendingPathComponent("notices.jsonl").standardizedFileURL
         let reserved = [url.path, url.path + ".lock", url.deletingLastPathComponent().appendingPathComponent("notices.broken.jsonl").path]
         let locations = Set(reserved.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path.lowercased() })
@@ -51,9 +54,12 @@ final class VaultNotices: Sendable {
     private static func folderRef(_ vault: Vault) -> String { NoticeHistory.id(from: vault.path).uuidString }
     static func milliseconds(_ at: Date) -> Int64 { Int64((at.timeIntervalSince1970 * 1_000).rounded(.down)) }
 
-    /// These opaque refs keep older entries from acting on a later tree or a different folder using the same state filename.
-    static func changeRef(base: String, tree: String) -> String { NoticeHistory.id(from: "\(base)@\(tree)").uuidString }
-    static func headRef(_ head: String) -> String { NoticeHistory.id(from: head).uuidString }
+    /// These opaque refs keep older entries from acting on later changes, another folder behind the same path, or another place to push to.
+    static func changeRef(base: String, tree: String, _ vault: Vault) -> String { ref([base, tree], vault) }
+    static func headRef(_ head: String, _ vault: Vault) -> String { ref([head, vault.cfg.remote, vault.cfg.branch], vault) }
+    private static func ref(_ parts: [String], _ vault: Vault) -> String {
+        NoticeHistory.id(from: (parts + [URL(fileURLWithPath: vault.path).resolvingSymlinksInPath().path]).joined(separator: "\n")).uuidString
+    }
 
     struct DialogSnooze {
         let id: UUID
@@ -152,7 +158,7 @@ final class VaultNotices: Sendable {
         case "settings": "You opened the vault's settings"
         case "details": "You copied the details"
         case "agent": "You copied it for an agent"
-        case "clean": "Committed elsewhere"
+        case "clean": "It no longer needed you"
         case "gone": "The vault is no longer watched"
         case "updateShown": "Shown: the update was ready"
         case "updateOpened": "You opened What’s New"
@@ -208,6 +214,7 @@ final class VaultNotices: Sendable {
                 let open = entry.kind == "push" ? status.unpushed > 0 : status.files > 0
                 return Live(why: open ? "An older problem. The vault's card shows how it is now." : "This was fixed since.", showing: showing)
             }
+            if failure.ofCommit, status.state == "skipped" { return Live(why: "You skipped these changes.", showing: showing) }
             let current = failure.ofCommit ? status.changeRef : status.headRef
             if let original = failure.retryRef, let current, original != current {
                 return Live(why: "The changes have moved on.", showing: showing)
@@ -283,51 +290,37 @@ private struct VaultHistoryPage: View {
     private func invoke(_ action: VaultNoticeAction, entry: NoticeEntry, vault: Vault) {
         guard let app else { return }
         let history = store.notices
-        if entry.kind == "backup" {
+        switch action {
+        case .settings:
             notices.remove(entry.id)
             app.vaultSettings(vault)
             history.record(entry.id, .acted(.settings))
-            return
-        }
-        app.statusQueue.async {
-            let fresh = currentStatus(vault)
-            DispatchQueue.main.async {
-                guard let target = store.activeVault(matching: vault), target.cfg.stage == vault.cfg.stage,
-                      target.cfg.ignore == vault.cfg.ignore, target.cfg.push == vault.cfg.push,
-                      target.cfg.branch == vault.cfg.branch, target.cfg.remote == vault.cfg.remote else { return }
-                let state = VaultNotices.live(entry, vaults: [target], statuses: [target.cfg.id: fresh],
-                                              failures: store.failures, busy: busy, items: notices.items)
-                guard state.actions.contains(action) else { app.refreshDisplay(); return }
-                switch action {
-                case .commit:
-                    app.promptCommit(target, onShow: {
-                        notices.remove(entry.id)
-                        history.record(entry.id, .acted(.commit))
-                    }, stillCurrent: { v in
-                        guard let expected = fresh.changeRef else { return false }
-                        let current = currentStatus(v)
-                        return current.changeRef == expected && current.state != "skipped"
-                    })
-                case .push:
-                    guard let head = fresh.headRef else { return }
+        case .details:
+            if let failure = store.failures[vault.cfg.id], copyText(failure.details) { history.record(entry.id, .acted(.details)) }
+        case .agent:
+            let event = entry.kind == "reminder"
+                ? store.statuses[vault.cfg.id].map { VaultAgentEvent.reminder(files: $0.files, at: entry.lastShown ?? entry.steps.first?.at ?? Date()) }
+                : store.failures[vault.cfg.id].map(VaultAgentEvent.failure)
+            if let event, app.agentCopy.copy(event, for: vault, id: entry.id) { history.record(entry.id, .acted(.agent)) }
+        case .commit, .push:
+            // The vault can have changed since its last check: ask git once more, then do what the menu does.
+            DispatchQueue.global(qos: .userInitiated).async {
+                let fresh = currentStatus(vault)
+                DispatchQueue.main.async {
+                    guard let target = store.activeVault(matching: vault) else { return }
+                    let state = VaultNotices.live(entry, vaults: [target], statuses: [target.cfg.id: fresh],
+                                                  failures: store.failures, busy: busy, items: notices.items)
+                    guard state.actions.contains(action) else { app.refreshDisplay(); return }
                     notices.remove(entry.id)
-                    app.retryPushFromHistory(target, head: head)
-                    history.record(entry.id, .acted(.push))
-                case .settings:
-                    notices.remove(entry.id)
-                    app.vaultSettings(target)
-                    history.record(entry.id, .acted(.settings))
-                case .details:
-                    if let failure = store.failures[target.cfg.id], copyText(failure.details) {
-                        history.record(entry.id, .acted(.details))
+                    if action == .commit {
+                        app.promptCommit(target) { history.record(entry.id, .acted(.commit)) }
+                    } else {
+                        app.push(target)
+                        history.record(entry.id, .acted(.push))
                     }
-                case .agent:
-                    let event = entry.kind == "reminder" ? VaultAgentEvent.reminder(files: fresh.files, at: entry.lastShown ?? entry.steps.first?.at ?? Date()) :
-                        store.failures[target.cfg.id].map(VaultAgentEvent.failure)
-                    if let event, app.agentCopy.copy(event, for: target, id: entry.id) { history.record(entry.id, .acted(.agent)) }
-                case .commitAgain, .snooze: break
                 }
             }
+        case .commitAgain, .snooze: break
         }
     }
 }

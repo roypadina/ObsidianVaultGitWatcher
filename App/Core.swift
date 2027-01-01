@@ -544,8 +544,8 @@ private func classify(_ v: Vault) throws -> Status {
     } else {
         status = Status(state: "clean")
     }
-    status.headRef = VaultNotices.headRef(head)
-    status.changeRef = changes.map { VaultNotices.changeRef(base: $0.base, tree: $0.tree) }
+    status.headRef = VaultNotices.headRef(head, v)
+    status.changeRef = changes.map { VaultNotices.changeRef(base: $0.base, tree: $0.tree, v) }
     status.noRemoteBranch = ahead == nil
     status.operation = try unfinishedOperation(v)
     if status.operation == nil, try gitAsk(v, ["symbolic-ref", "-q", "HEAD"]) == nil { status.operation = .detached }

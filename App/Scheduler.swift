@@ -28,12 +28,14 @@ func runScheduledCheck(_ v: Vault) {
     let previous = VaultNotices.DialogSnooze(s)
     let due = step(&s, fp, Date(), v.cfg)
     if let previous {
+        VaultNotices.DialogSnooze.clear(in: &s)
         if case .success(nil) = probe, let history { history.record(previous.id, .clean) }
+        else if let fp, s["skipped"] == fp, let history { history.record(previous.id, .skipped) }
         else { previous.save(in: &s) } // Without a successful Git check, the watcher still has something to follow up.
     }
     guard due else { saveState(v, s); return }
 
-    let changesRef = pending.map { VaultNotices.changeRef(base: $0.base, tree: $0.tree) }
+    let changesRef = pending.map { VaultNotices.changeRef(base: $0.base, tree: $0.tree, v) }
     let returning = history != nil && previous?.matches(changesRef) == true ? previous?.id : nil
     if let previous, returning == nil { history?.record(previous.id, .replaced) }
     let noticeID = returning ?? UUID()
@@ -57,7 +59,7 @@ func runScheduledCheck(_ v: Vault) {
     if let item { history?.record(item.id, .dialogAnswer(button, until: snoozeUntil), at: now) }
     if history != nil { VaultNotices.DialogSnooze.clear(in: &s) }
     if button == "Commit" { setBusy(v, commitWords(v)) }
-    defer { setBusy(v, nil) }
+    defer { if button == "Commit" { setBusy(v, nil) } } // only its own: a push can have started meanwhile
     switch button {
     case "Commit" where commitAndPush(v, msg):
         s.removeAll()
