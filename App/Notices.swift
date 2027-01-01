@@ -4,10 +4,68 @@ import AppKit
 import PadinaDesignSystem
 import SwiftUI
 
+/// Shared labels and ordering for the popup and its history entry.
+enum VaultNoticeAction: String {
+    case commit, commitAgain, push, details, settings, snooze, agent
+
+    var title: String {
+        switch self {
+        case .commit: "Commit…"
+        case .commitAgain: "Commit Again"
+        case .push: "Push Again"
+        case .details: "Copy Details"
+        case .settings: "Vault Settings…"
+        case .snooze: "Snooze"
+        case .agent: AgentCopyFeedback.title
+        }
+    }
+
+    var symbol: String? {
+        switch self {
+        case .commit: "checkmark"
+        case .commitAgain, .push: "arrow.clockwise"
+        case .agent: "doc.on.doc"
+        default: nil
+        }
+    }
+
+    var tip: String {
+        switch self {
+        case .commit: "Write a message and commit"
+        case .commitAgain: "Try the commit again, with the same message"
+        case .push: "Try the push again"
+        case .details: "Copy what git said"
+        case .settings: "Open this vault's settings"
+        case .snooze: "Show this pop-up again later"
+        case .agent: AgentCopyFeedback.tip
+        }
+    }
+
+    var prominent: Bool { self == .commit || self == .commitAgain || self == .push }
+
+    static func popup(for kind: String) -> [Self] {
+        switch kind {
+        case "push": [.push, .details, .settings, .snooze, .agent]
+        case "commit": [.commitAgain, .details, .settings, .snooze, .agent]
+        case "reminder": [.commit, .snooze, .agent]
+        default: []
+        }
+    }
+}
+
 enum VaultNews {
     case committed(String, pushed: Bool), pushed
     case pushFailed(VaultFailure, justCommitted: Bool), commitFailed(VaultFailure, message: String)
     case reminder(files: Int)
+
+    var kind: String {
+        switch self {
+        case .committed, .pushed: "backup"
+        case .pushFailed: "push"
+        case .commitFailed: "commit"
+        case .reminder: "reminder"
+        }
+    }
 
     func agentEvent(at: Date) -> VaultAgentEvent? {
         switch self {
@@ -292,19 +350,39 @@ final class Notices {
     static func notice(_ item: Item, snooze: ((TimeInterval) -> Void)? = nil,
                        agentCopy: AgentCopyFeedback = AgentCopyFeedback(), close: @escaping () -> Void) -> PDNotice {
         let v = item.vault
-        let snoozeAction = snooze.map { snooze in
-            PDNoticeAction("Snooze", display: .title, tip: "Show this pop-up again later", menu: snoozeOptions.map { option in
-                PDMenuItem(option.label) { snooze(option.seconds) }
-            })
-        }
-        func addExtras(_ notice: inout PDNotice) {
-            if let snoozeAction { notice.actions.append(snoozeAction) }
-            if let event = item.news.agentEvent(at: item.at) {
-                let copied = agentCopy.copied == item.id
-                notice.actions.append(PDNoticeAction(copied ? "Copied" : AgentCopyFeedback.title,
-                    symbol: copied ? "checkmark" : "doc.on.doc", display: .icon, tip: copied ? "Copied" : AgentCopyFeedback.tip) {
-                    agentCopy.copy(event, for: v, id: item.id)
-                })
+        func addActions(_ notice: inout PDNotice, failure: VaultFailure? = nil, message: String? = nil) {
+            for action in VaultNoticeAction.popup(for: item.news.kind) {
+                switch action {
+                case .snooze:
+                    guard let snooze else { continue }
+                    notice.actions.append(PDNoticeAction(action.title, display: .title, tip: action.tip, menu: snoozeOptions.map { option in
+                        PDMenuItem(option.label) { snooze(option.seconds) }
+                    }))
+                case .agent:
+                    guard let event = item.news.agentEvent(at: item.at) else { continue }
+                    let copied = agentCopy.copied == item.id
+                    notice.actions.append(PDNoticeAction(copied ? "Copied" : action.title,
+                        symbol: copied ? "checkmark" : action.symbol, display: .icon, tip: copied ? "Copied" : action.tip) {
+                        agentCopy.copy(event, for: v, id: item.id)
+                    })
+                case .details:
+                    guard let failure else { continue }
+                    notice.actions.append(PDNoticeAction(action.title, tip: action.tip) { copyText(failure.details) })
+                case .settings:
+                    notice.actions.append(PDNoticeAction(action.title, tip: action.tip) { close(); (NSApp.delegate as? AppDelegate)?.vaultSettings(v) })
+                case .commit, .commitAgain, .push:
+                    notice.primary = PDNoticeAction(action.title, symbol: action.symbol, prominent: action.prominent, tip: action.tip,
+                                                    short: action == .commit ? "Commit…" : nil) {
+                        close()
+                        guard let app = NSApp.delegate as? AppDelegate else { return }
+                        switch action {
+                        case .commit: app.commit(v)
+                        case .commitAgain: app.commit(v, message ?? "")
+                        case .push: app.push(v)
+                        default: break
+                        }
+                    }
+                }
             }
         }
         func made(_ state: String, _ role: PDRole, _ symbol: String, _ headline: String) -> PDNotice {
@@ -313,16 +391,13 @@ final class Notices {
             n.close = PDNoticeAction("Close", tip: "Close this; nothing else changes", run: close)
             return n
         }
-        func failed(_ headline: String, _ f: VaultFailure, again: String, tip: String, _ run: @escaping (AppDelegate) -> Void) -> PDNotice {
+        func failed(_ headline: String, _ f: VaultFailure, message: String? = nil) -> PDNotice {
             var n = made(f.ofCommit ? "Commit failed" : "Push failed", .fix, "exclamationmark.triangle.fill", headline)
             (n.title, n.quote, n.quoteLines) = (f.plain, f.details, 4)
             n.context = headline
             n.urgent = true // open in the block: it needs reading
             n.copy = { copyText($0) }
-            n.primary = PDNoticeAction(again, symbol: "arrow.clockwise", prominent: true, tip: tip) { close(); (NSApp.delegate as? AppDelegate).map(run) }
-            n.actions = [PDNoticeAction("Copy Details", tip: "Copy what git said") { copyText(f.details) },
-                         PDNoticeAction("Vault Settings…", tip: "Open this vault's settings") { close(); (NSApp.delegate as? AppDelegate)?.vaultSettings(v) }]
-            addExtras(&n)
+            addActions(&n, failure: f, message: message)
             return n
         }
         switch item.news {
@@ -335,14 +410,13 @@ final class Notices {
             n.behavior = .neverOpens
             return n
         case .pushFailed(let f, let justCommitted):
-            return failed(justCommitted ? "\(v.name) is committed, but the push failed" : "Couldn't push \(v.name)", f, again: "Push Again", tip: "Try the push again") { $0.push(v) }
+            return failed(justCommitted ? "\(v.name) is committed, but the push failed" : "Couldn't push \(v.name)", f)
         case .commitFailed(let f, let message):
-            return failed("Couldn't commit \(v.name)", f, again: "Commit Again", tip: "Try the commit again, with the same message") { $0.commit(v, message) }
+            return failed("Couldn't commit \(v.name)", f, message: message)
         case .reminder(let files):
             var n = made("Reminder", .turn, "tray.full.fill", "\(v.name): \(files) file\(files == 1 ? "" : "s") uncommitted")
             n.behavior = .alwaysOpen
-            n.primary = PDNoticeAction("Commit…", symbol: "checkmark", prominent: true, tip: "Write a message and commit", short: "Commit…") { close(); (NSApp.delegate as? AppDelegate)?.commit(v) }
-            addExtras(&n)
+            addActions(&n)
             return n
         }
     }
