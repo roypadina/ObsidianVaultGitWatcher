@@ -46,12 +46,13 @@ func dialogPanel(_ title: String, _ view: some View) -> NSPanel {
 
 /// Runs `view` as a dialog until one of its buttons calls `NSApp.stopModal`.
 @MainActor
-func runDialog(_ title: String, _ view: some View) -> NSApplication.ModalResponse {
+func runDialog(_ title: String, _ view: some View, onShow: () -> Void = {}) -> NSApplication.ModalResponse {
     StatusPanel.shared.close()
     SupportPrompt.interrupted()
     let p = dialogPanel(title, view)
     p.center()
     defer { p.orderOut(nil); p.contentView = nil }
+    onShow()
     return NSApp.runModal(for: p)
 }
 
@@ -67,6 +68,7 @@ struct ReminderView: View {
     var at = Date()
     @ObservedObject var agentCopy = AgentCopyFeedback()
     @ObservedObject var input: DialogInput
+    var onCopy: () -> Void = {}
     @FocusState private var typing: Bool
     @Environment(\.pdTheme) private var theme
 
@@ -86,7 +88,7 @@ struct ReminderView: View {
                         let copied = agentCopy.copied == vault.cfg.id
                         let label = copied ? "Copied" : AgentCopyFeedback.title
                         Button {
-                            agentCopy.copy(.reminder(files: files, at: at), for: vault, id: vault.cfg.id)
+                            if agentCopy.copy(.reminder(files: files, at: at), for: vault, id: vault.cfg.id) { onCopy() }
                         } label: {
                             Image(systemName: copied ? "checkmark" : "doc.on.doc").fixedSize()
                         }
@@ -126,12 +128,12 @@ struct PromptView: View {
 
 /// nil: cancelled.
 @MainActor
-func promptText(title: String, message: String, defaultValue: String, confirm: String, fieldLabel: String, icon: PDIcon) -> String? {
+func promptText(title: String, message: String, defaultValue: String, confirm: String, fieldLabel: String, icon: PDIcon, onShow: () -> Void = {}) -> String? {
     let input = DialogInput()
     input.text = defaultValue
     // Forceful: only a click or a menu item (Commit…, Snooze…) asks, and on macOS 14+ the front app can refuse activate() (dialog behind).
     NSApp.activate(ignoringOtherApps: true)
-    return runDialog(title, PromptView(title: title, message: message, confirm: confirm, fieldLabel: fieldLabel, icon: icon, input: input)) == .OK ? input.text : nil
+    return runDialog(title, PromptView(title: title, message: message, confirm: confirm, fieldLabel: fieldLabel, icon: icon, input: input), onShow: onShow) == .OK ? input.text : nil
 }
 
 /// The durations the vault offers, then its next reminder time.
@@ -140,17 +142,26 @@ func snoozeChoices(_ v: Vault) -> [SnoozeChoice] {
 }
 
 /// The scheduled reminder: shows ReminderView; auto-dismisses after an hour.
-func askMain(_ v: Vault, _ changes: String, files: Int) -> (button: String, message: String, snoozeUntil: Date) {
+func askMain(_ v: Vault, _ changes: String, files: Int, item: Notices.Item? = nil,
+             history: VaultNotices? = nil) -> (button: String, message: String, snoozeUntil: Date) {
     // AppKit must run on main; the scheduled check calls this from AppDelegate.checkQueue.
-    if !Thread.isMainThread { return DispatchQueue.main.sync { askMain(v, changes, files: files) } }
+    if !Thread.isMainThread { return DispatchQueue.main.sync { askMain(v, changes, files: files, item: item, history: history) } }
     return MainActor.assumeIsolated {
         let choices = snoozeChoices(v), input = DialogInput()
         // abortModal() is the documented way to end runModal() from a timer -> returns .abort
         let timeout = Timer(timeInterval: 3600, repeats: false) { _ in MainActor.assumeIsolated { NSApplication.shared.abortModal() } }
         RunLoop.main.add(timeout, forMode: .modalPanel)
         NSApplication.shared.activate()
-        let response = runDialog("\(v.name) has uncommitted changes", ReminderView(vault: v, changes: changes, choices: choices.map(\.title), files: files, input: input))
+        let view = ReminderView(vault: v, changes: changes, choices: choices.map(\.title), files: files, input: input, onCopy: {
+            if let item { history?.record(item.id, .acted(.agent)) }
+        })
+        let response = runDialog("\(v.name) has uncommitted changes", view) {
+            guard let item, store.activeVault(matching: v) != nil else { return }
+            Notices.shared.dialog = item
+            history?.shown(item.entry, code: "dialog")
+        }
         timeout.invalidate()
+        if item != nil { Notices.shared.dialog = nil }
 
         let msg = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let until = choices[input.choice].until(Date())

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Copy for Agent** copies a vault problem or reminder and read-only Git commands to paste into an agent session.
+- **Notification History** (⌘Y) lists every pop-up and reminder of the last days with everything that happened to it: shown, snoozed, closed by itself, fixed elsewhere, what you clicked. Its buttons, such as **Push Again** and **Commit…**, still work while that same problem or those same changes are there. Settings › General says how many days it keeps, 7 at first.
 
 ## [0.8.0] - 2026-12-31
 

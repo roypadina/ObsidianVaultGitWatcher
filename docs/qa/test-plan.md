@@ -259,6 +259,35 @@ The git work itself: nothing lost, nothing forced, true reasons.
 - Given: as G-09.
 - Then: the remote does not move and git's reason is shown.
 
+### H — Notification History
+
+#### H-01 | P0 | it | GUARD | The timeline records each popup and dialog outcome
+- A table covers shown, panel, suppressed, replaced, closed, timed out, gone, clean, off, snooze and every action. A replacement has its own shown step.
+
+#### H-02 | P0 | it | GUARD | A popup snooze keeps the same entry through a wake
+- The returning popup keeps its ID. Clearing drops subsequent steps for the deleted row and a real return starts an entry again.
+
+#### H-03 | P0 | it | GUARD | History acts only on the matching vault and current work
+- Check every kind, a busy or removed vault, a different folder, cleared and newer failures, and changed, clean or skipped trees. The kit asks for the action again by ID.
+
+#### H-04 | P0 | it | GUARD | A snoozed dialog survives a restart
+- Reload the stored UUID from a real vault state file. The next banner uses the same ID. A clean vault resolves the entry and clears the metadata.
+
+#### H-05 | P0 | it | GUARD | CLI actions keep compatible state and write no history
+- Run status, both snoozes, skip and commit in a throwaway vault. The optional string keys stay compatible with the scheduler and no history or lock file appears.
+
+#### H-06 | P1 | it | GUARD | Retention settings and launch maintenance
+- Invalid retention defaults to seven days. Valid values round trip. Launch trims old entries and interrupts only earlier open notices that would otherwise stay open.
+
+#### H-07 | P0 | it | GUARD | No Git details or paths reach the history file
+- Set the same marker in the commit message, file, folder, remote, branch and actual Git error. Check the JSONL contents and mode.
+
+#### H-08 | P1 | it | GUARD | Clear is global and deleting a vault keeps its entries
+- Change the selected vault by removing it. Its history stays with no live buttons, Clear still removes both vaults' history, and all three menus offer ⌘Y.
+
+#### H-09 | P1 | it | GUARD | Update events stay with the offered version
+- The update entry records shown, Later, shown again, closed and What’s New. Only the version still offered has a What’s New button.
+
 ## 3. Harness
 
 Rules for every test:

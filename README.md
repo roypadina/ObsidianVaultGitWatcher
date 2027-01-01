@@ -129,7 +129,7 @@ button, Space opens its **⋯** menu, ⌘R checks again and Esc closes the panel
 
 **Right-click** (or Control-click) the icon for the menu. It has one submenu per vault ("Notes — 3 files
 uncommitted") with **Commit & push…**, **Snooze**, **Skip these changes**, **Push**, **Open
-vault folder**, **Open in Obsidian** and **Vault Settings…**, then **Check for Updates…**, **Settings…** (⌘,),
+vault folder**, **Open in Obsidian** and **Vault Settings…**, then **Check for Updates…**, **Notification History** (⌘Y), **Settings…** (⌘,),
 **Report a Bug…**, **Request a Feature…**, **About**, **Support on Ko-fi ☕** and **Quit Obsidian Vault Git Watcher**.
 
 While Settings, About or Welcome is open, the app also shows in the Dock and gets a normal
@@ -209,6 +209,9 @@ check (if enabled, it downloads the release feed from GitHub once a day, sending
 (on by default, see below), and a bug report or feature request when you send one. The other traffic
 is the `git push` you configure, to your own remote.
 
+Notification History is a file on your Mac, `notices.jsonl` beside the config file. It holds the vault's name, the kind of notice, times and
+what you clicked. It never holds commit messages, file names, folders, remotes or what git said.
+
 **Usage data (on by default).** Once a day the app sends one anonymous report, so I can see which
 versions and features are used and what to fix next. It never holds vault names, paths, remote URLs,
 commit messages or anything that identifies you. It holds:
@@ -243,6 +246,10 @@ In **Settings → General → Updates**, choose when a pop-up tells you about a 
 update needs no `xattr` step. Homebrew users can also run `brew upgrade --cask obsidian-vault-git-watcher`.
 
 Drag a vault pop-up to move it. Use **Snooze** to see a failure or reminder again in 15 minutes, an hour or four hours if it still needs attention.
+
+**Notification History** (⌘Y, in the menu and the panel's **More**) lists every pop-up and reminder with what happened to it, and why
+one was not shown. A button there works only while the same problem or the same changes are still there; otherwise a line says why not.
+**Settings → General → Notifications** sets how many days it keeps (7 at first, 1 to 365); a shorter time first says how many entries that deletes.
 
 Choose **Copy for Agent** from a vault’s menu, failure pop-up or reminder to paste the event and read-only Git commands into an agent session.
 

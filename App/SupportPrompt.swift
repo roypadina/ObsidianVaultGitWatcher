@@ -225,6 +225,21 @@ func noteGitFailure(_ v: Vault, commit: Bool, _ details: String) -> VaultFailure
         SupportPrompt.failed(v)
         store.failures[v.cfg.id] = failure
     }
+    if AppDelegate.isRunning {
+        // A history retry needs to identify the Git state. The failure and its popup can arrive without waiting for it.
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ref = commit
+                ? (try? pendingChanges(v)).map { VaultNotices.changeRef(base: $0.base, tree: $0.tree) }
+                : (try? git(v, ["rev-parse", "--verify", "HEAD"])).map(VaultNotices.headRef)
+            guard let ref else { return }
+            DispatchQueue.main.async {
+                guard store.activeVault(matching: v) != nil, var current = store.failures[v.cfg.id],
+                      current.at == failure.at else { return }
+                current.retryRef = ref
+                store.failures[v.cfg.id] = current
+            }
+        }
+    }
     return failure
 }
 

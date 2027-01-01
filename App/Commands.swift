@@ -19,7 +19,12 @@ func cliStatus(_ vs: [Vault]) {
 
 func cliCommit(_ v: Vault, _ msg: String) {
     var s = loadState(v)
-    if commitAndPush(v, msg) { s.removeAll() }
+    if commitAndPush(v, msg) {
+        // The running watcher can close a snoozed dialog when it next sees a clean tree.
+        let notice = VaultNotices.DialogSnooze(s)
+        s.removeAll()
+        notice?.save(in: &s)
+    }
     saveState(v, s)
 }
 

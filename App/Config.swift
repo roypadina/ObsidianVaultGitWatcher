@@ -91,6 +91,7 @@ struct AppConfig: Codable {
     var version = configVersion
     var menuBarIcon = IconMode.always
     var showFileCount = false
+    var historyDays = 7
     var logFile = "~/Library/Logs/obsidian-vault-git-watcher.log"
     var vaults: [VaultConfig] = []
 
@@ -101,6 +102,7 @@ struct AppConfig: Codable {
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         menuBarIcon = try c.decodeIfPresent(IconMode.self, forKey: .menuBarIcon) ?? menuBarIcon
         showFileCount = try c.decodeIfPresent(Bool.self, forKey: .showFileCount) ?? showFileCount
+        if let days = try? c.decode(Int.self, forKey: .historyDays), (1...365).contains(days) { historyDays = days }
         logFile = try c.decodeIfPresent(String.self, forKey: .logFile) ?? logFile
         vaults = try c.decode([VaultConfig].self, forKey: .vaults)
     }
@@ -226,6 +228,7 @@ func parseConfig(_ data: Data) throws -> AppConfig {
 final class ConfigStore: ObservableObject {
     let path: String
     var dir: String { (path as NSString).deletingLastPathComponent }
+    lazy var notices = VaultNotices(url: VaultNotices.file(in: dir, avoiding: [path] + vaults.map(\.statePath)))
 
     @Published var config = AppConfig() {
         didSet {
@@ -233,7 +236,7 @@ final class ConfigStore: ObservableObject {
                 let vault = Vault(old, dir: dir)
                 if activeVault(matching: vault) == nil {
                     failures[old.id] = nil
-                    onVaultInvalidated?(old.id)
+                    onVaultInvalidated?(vault)
                 }
             }
             if !reloading { scheduleSave() }
@@ -248,7 +251,7 @@ final class ConfigStore: ObservableObject {
     @Published var generation = 0 // bumped when config.json is replaced from outside
 
     var onApply: (() -> Void)?
-    var onVaultInvalidated: ((UUID) -> Void)?
+    var onVaultInvalidated: ((Vault) -> Void)?
     private(set) var isFirstRun = false // no config.json yet
     private var lastDisk: Data?
     private var needsBackup = false // the file on disk is version 1 or unreadable

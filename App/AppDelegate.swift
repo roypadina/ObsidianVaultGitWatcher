@@ -20,6 +20,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var refreshAgain = false
     var deadlineTimer: Timer?
     var safetyNetTimer: Timer?
+    private var historyTimer: Timer?
     let watcher = VaultWatcher()
     let agentCopy = AgentCopyFeedback()
 
@@ -27,6 +28,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Self.isRunning = true
         NSApp.setActivationPolicy(.accessory)
         NSApp.mainMenu = mainMenu()
+        startHistory()
+        MainActor.assumeIsolated {
+            let notices = store.notices
+            Updates.notice.observer = { version, event in notices.recordUpdateNotice(version, event: event) }
+        }
         // Sparkle asks on the second launch before any check; never for a bare binary without a bundle.
         if Bundle.main.bundleIdentifier != nil { _ = Updates.controller }
         if let button = statusItem.button {
@@ -37,7 +43,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
 
         store.onApply = { [weak self] in self?.applyConfig() }
-        store.onVaultInvalidated = { id in MainActor.assumeIsolated { Notices.shared.invalidate(id) } }
+        store.onVaultInvalidated = { vault in MainActor.assumeIsolated { Notices.shared.invalidate(vault) } }
         watcher.onEvents = { [weak self] in self?.handleEvents($0) }
 
         // ponytail: FSEvents can coalesce or drop events under load; a cheap 30-min
@@ -61,6 +67,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             UserDefaults.standard.set(true, forKey: "didShowWelcome")
             WelcomeWindow.show() // its Open Settings button leads to the Vaults pane
         } else if store.config.vaults.isEmpty { SettingsWindow.show(userAction: false) } // unreadable config, or every vault removed: nothing to watch yet (may be a login launch: no focus steal)
+    }
+
+    private func startHistory() {
+        let started = Date(), notices = store.notices, vaults = store.active, days = store.config.historyDays
+        DispatchQueue.global(qos: .utility).async {
+            let persistent = Set(vaults.compactMap { VaultNotices.DialogSnooze(loadState($0))?.id })
+            notices.maintain(days: days, started: started, persistent: persistent)
+        }
+        historyTimer = Timer.scheduledTimer(withTimeInterval: 86_400, repeats: true) { _ in
+            let days = store.config.historyDays
+            DispatchQueue.global(qos: .utility).async { notices.maintain(days: days) }
+        }
     }
 
     /// Opening the app again (Finder, Spotlight) while it runs shows Settings: the way
@@ -187,13 +205,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @MainActor private func showMenu() {
         StatusPanel.shared.close()
         // shortcut: set-then-clear `menu` is the community way to open a status menu (popUpStatusItemMenu is deprecated); re-test on each macOS.
-        statusItem.menu = buildMenu(store.active.map { ($0, store.statuses[$0.cfg.id]) }, supportShowing: SupportPrompt.showing, feedbackShowing: FeedbackPrompt.showing)
+        statusItem.menu = buildMenu(store.active.map { ($0, store.statuses[$0.cfg.id]) }, supportShowing: SupportPrompt.showing, feedbackShowing: FeedbackPrompt.showing, notificationHistory: true)
         statusItem.button?.performClick(nil)
         statusItem.menu = nil
     }
 
     /// One submenu per watched vault, titled with the vault name and its status (nil: not read yet). Built per click.
-    @MainActor func buildMenu(_ statuses: [(Vault, Status?)], supportShowing: Bool, feedbackShowing: Bool) -> NSMenu {
+    @MainActor func buildMenu(_ statuses: [(Vault, Status?)], supportShowing: Bool, feedbackShowing: Bool, notificationHistory: Bool = false) -> NSMenu {
         let menu = NSMenu()
         addCardAnswers(menu, supportShowing: supportShowing, feedbackShowing: feedbackShowing)
         if statuses.isEmpty {
@@ -209,6 +227,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         menu.addItem(.separator())
         menu.addItem(withTitle: Updates.menuTitle, action: #selector(checkForUpdates), keyEquivalent: "").target = self
+        if notificationHistory { addHistory(menu) }
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         addFeedback(menu)
@@ -223,12 +242,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let menu = NSMenu()
         addCardAnswers(menu, supportShowing: SupportPrompt.showing, feedbackShowing: FeedbackPrompt.showing)
         menu.addItem(withTitle: Updates.menuTitle, action: #selector(checkForUpdates), keyEquivalent: "").target = self
+        addHistory(menu)
         menu.addItem(.separator())
         addFeedback(menu)
         menu.addItem(.separator())
         addAbout(menu)
         return menu
     }
+
+    private func addHistory(_ menu: NSMenu) {
+        menu.addItem(withTitle: "Notification History", action: #selector(openHistory), keyEquivalent: "y").target = self
+    }
+
+    @MainActor @objc func openHistory() { VaultHistoryWindow.show(app: self) }
 
     private func addCardAnswers(_ menu: NSMenu, supportShowing: Bool, feedbackShowing: Bool) {
         if feedbackShowing { // the feedback card is mouse-only; same four answers here
@@ -303,7 +329,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard let v = store.activeVault(matching: old), let status = store.statuses[v.cfg.id],
               let event = VaultAgentEvent.current(v, status, failure: store.failures[v.cfg.id], busy: store.busy[v.cfg.id] != nil)
         else { return }
-        MainActor.assumeIsolated { agentCopy.copy(event, for: v, id: v.cfg.id) }
+        _ = MainActor.assumeIsolated { agentCopy.copy(event, for: v, id: v.cfg.id) }
         sender.title = "Copied"
         sender.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
         sender.toolTip = "Copied"
@@ -380,6 +406,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         add(window, "Zoom", #selector(NSWindow.performZoom(_:)))
         window.addItem(.separator())
         add(window, "Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
+        addHistory(window)
         add(help, "\(appName) Help", #selector(openHelp), "?", target: self)
 
         let edit = NSMenu(title: "Edit")
@@ -426,9 +453,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// Asks for the message first.
-    @MainActor func commit(_ v: Vault) {
-        guard let msg = promptText(title: "Commit \(v.name) changes", message: "Commit message (empty: \"\(v.cfg.commitMessage)\"):", defaultValue: "", confirm: "Commit", fieldLabel: "Commit message", icon: "checkmark") else { return }
-        commit(v, msg)
+    @MainActor func commit(_ v: Vault) { promptCommit(v) }
+
+    @MainActor func promptCommit(_ v: Vault, onShow: () -> Void = {}, stillCurrent: ((Vault) -> Bool)? = nil) {
+        guard let msg = promptText(title: "Commit \(v.name) changes", message: "Commit message (empty: \"\(v.cfg.commitMessage)\"):", defaultValue: "", confirm: "Commit", fieldLabel: "Commit message", icon: "checkmark", onShow: onShow) else { return }
+        if let stillCurrent {
+            run(v, commitWords) { if stillCurrent($0) { cliCommit($0, msg) } }
+        } else {
+            commit(v, msg)
+        }
+    }
+
+    func retryPushFromHistory(_ v: Vault, head: String) {
+        run(v, { _ in "Pushing…" }) {
+            guard let current = try? git($0, ["rev-parse", "--verify", "HEAD"]), VaultNotices.headRef(current) == head else { return }
+            pushNow($0)
+        }
     }
 
     func commit(_ v: Vault, _ msg: String) {

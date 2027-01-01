@@ -124,6 +124,18 @@ struct GeneralPane: View {
                     LineNote("While the icon is hidden, open the app again (from Finder or Spotlight) to get back to Settings.")
                 }
             }
+            PDGroup("Notifications") {
+                NoticeDaysSetting(days: store.config.historyDays, countOlder: {
+                    store.notices.history.count(olderThanDays: $0)
+                }, apply: { days in
+                    if days < store.config.historyDays {
+                        do { try store.notices.history.trim(days: days) }
+                        catch { return "Could not trim the notification history. \(error.localizedDescription)" }
+                    }
+                    store.config.historyDays = days
+                    return nil
+                })
+            }
             PDGroup("Log") {
                 PDLine("Log file") { PathText(path: store.config.logFile) }
                 buttonRow {
@@ -721,7 +733,7 @@ func snapshotSettings(to dir: String) {
         ("general", AnyView(SettingsPages(page: .constant("General"))), window), ("vaults", AnyView(SettingsPages(page: .constant("Vaults"))), window),
         ("about", AnyView(AboutView()), nil), ("welcome", AnyView(WelcomeView(onOpenSettings: {}, onDone: {})), nil),
     ]
-    shots += MainActor.assumeIsolated { lookShots() }
+    shots += MainActor.assumeIsolated { lookShots() + vaultHistoryShots() }
     if ProcessInfo.processInfo.environment["RENDER_FEEDBACK"] == "1" {  // dev: the card + form renders, and Settings with its Usage Data section (needs a FEEDBACK_ENDPOINT build)
         MainActor.assumeIsolated { FeedbackPrompt.configure() }
         shots += MainActor.assumeIsolated { feedbackShots() }

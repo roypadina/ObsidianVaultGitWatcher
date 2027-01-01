@@ -49,9 +49,14 @@ final class StatusPanel: NSObject, NSPopoverDelegate {
                         Task { @MainActor in self?.close() }
                     },
                     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                        guard event.keyCode == 53, let self, self.isShown else { return event } // 53 = Escape
-                        self.close()
-                        return nil
+                        guard let self, self.isShown else { return event }
+                        if event.keyCode == 53 { self.close(); return nil } // Escape
+                        if event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
+                           event.charactersIgnoringModifiers?.lowercased() == "y", let app = self.app {
+                            app.openHistory()
+                            return nil
+                        }
+                        return event
                     }].compactMap { $0 }
         let center = NotificationCenter.default
         observers = [center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in

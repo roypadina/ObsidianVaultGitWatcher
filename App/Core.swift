@@ -233,7 +233,9 @@ func addArgs(_ v: Vault) -> [String] {
 func fingerprint(_ v: Vault) -> String? { try? pendingTree(v) }
 
 /// The same, with git's error: a vault git can't read is not a clean one.
-func pendingTree(_ v: Vault) throws -> String? {
+func pendingTree(_ v: Vault) throws -> String? { try pendingChanges(v)?.tree }
+
+func pendingChanges(_ v: Vault) throws -> (tree: String, base: String)? {
     let tmpDir = NSTemporaryDirectory() + UUID().uuidString
     try? FileManager.default.createDirectory(atPath: tmpDir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(atPath: tmpDir) }
@@ -242,7 +244,7 @@ func pendingTree(_ v: Vault) throws -> String? {
     try git(v, addArgs(v), extraEnv: extraEnv)
     let tree = try git(v, ["write-tree"], extraEnv: extraEnv)
     let head = try git(v, ["rev-parse", "HEAD^{tree}"])
-    return tree == head ? nil : tree
+    return tree == head ? nil : (tree, head)
 }
 
 func statusLines(_ v: Vault) -> [String] { (try? changedLines(v)) ?? [] }
@@ -406,6 +408,8 @@ struct Status {
     var lastCommit: Date?
     var lastPush: Date? // the last push from this Mac; nil when git has no record of one
     var checked = Date() // when git was asked
+    var headRef: String?
+    var changeRef: String?
 }
 
 /// A commit or push that failed, until it works or its problem is gone.
@@ -414,6 +418,7 @@ struct VaultFailure {
     var plain: String
     var details: String // git's own words
     var at = Date()
+    var retryRef: String?
 
     func isOver(_ s: Status) -> Bool {
         guard s.checked > at else { return false }
@@ -518,14 +523,14 @@ private func classify(_ v: Vault) throws -> Status {
     if let problem = try checkedFolderProblem(v.path, requireRemote: false) {
         return Status(state: "error", error: problem.components(separatedBy: ". ")[0], unusable: true)
     }
-    guard try gitAsk(v, ["rev-parse", "-q", "--verify", "HEAD"]) != nil else { return Status(state: "error", error: "No commits yet") }
+    guard let head = try gitAsk(v, ["rev-parse", "-q", "--verify", "HEAD"]) else { return Status(state: "error", error: "No commits yet") }
     let s = loadState(v)
-    let fp = try pendingTree(v)
+    let changes = try pendingChanges(v)
     let now = Date()
     let ahead = v.cfg.push ? try commitsAhead(v) : 0
     let unpushed = ahead ?? 0
     var status: Status
-    if let fp {
+    if let fp = changes?.tree {
         let files = try changedLines(v).count
         if fp == s["skipped"] {
             status = Status(state: "skipped", files: files, unpushed: unpushed)
@@ -539,6 +544,8 @@ private func classify(_ v: Vault) throws -> Status {
     } else {
         status = Status(state: "clean")
     }
+    status.headRef = VaultNotices.headRef(head)
+    status.changeRef = changes.map { VaultNotices.changeRef(base: $0.base, tree: $0.tree) }
     status.noRemoteBranch = ahead == nil
     status.operation = try unfinishedOperation(v)
     if status.operation == nil, try gitAsk(v, ["symbolic-ref", "-q", "HEAD"]) == nil { status.operation = .detached }

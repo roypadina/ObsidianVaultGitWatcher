@@ -103,29 +103,33 @@ enum VaultNews {
 }
 
 /// From any thread.
-func notify(_ news: VaultNews, _ v: Vault) {
+func notify(_ news: VaultNews, _ v: Vault, id: UUID = UUID(), changes: String? = nil, resumesDialog: Bool = false) {
     guard AppDelegate.isRunning else { return print("\(v.name): \(news.line)") }
-    DispatchQueue.main.async { Notices.shared.show(news, v) }
+    DispatchQueue.main.async { Notices.shared.show(.init(news, v, id: id, changes: changes), resumesDialog: resumesDialog) }
 }
 
 /// One small card, or one block when several vaults have news. The newest news of a vault takes the place of its older.
 @MainActor
-final class Notices {
+final class Notices: ObservableObject {
     static let shared = Notices()
 
     struct Item {
         let vault: Vault, news: VaultNews
-        let id = UUID(), at = Date()
+        let id: UUID, at = Date()
+        let entry: NoticeEntry
         /// Seconds left on screen, counted only while someone is at the Mac and the pointer is elsewhere. nil: until it is closed.
         var left: Int?
 
-        init(_ news: VaultNews, _ vault: Vault) {
-            (self.news, self.vault) = (news, vault)
+        init(_ news: VaultNews, _ vault: Vault, id: UUID = UUID(), changes: String? = nil, entry: NoticeEntry? = nil) {
+            (self.news, self.vault, self.id) = (news, vault, id)
+            self.entry = entry ?? VaultNotices.entry(news, vault: vault, id: id, changes: changes)
             left = news.isFailure ? nil : { if case .reminder = news { 15 } else { 6 } }()
         }
     }
 
-    private(set) var items: [Item] = []
+    @Published private(set) var items: [Item] = []
+    @Published var dialog: Item?
+    private var history: VaultNotices? { AppDelegate.isRunning ? store.notices : nil }
     struct Snooze {
         let item: Item
         let until: Date
@@ -137,6 +141,10 @@ final class Notices {
             case .pushFailed(let original, _), .commitFailed(let original, _): return failure?.at == original.at
             default: return false
             }
+        }
+
+        func waking(with news: VaultNews, vault: Vault) -> Item {
+            Item(news, vault, id: item.id, entry: item.entry)
         }
 
         func news(at now: Date, status: Status, failure: VaultFailure?) -> VaultNews? {
@@ -162,32 +170,53 @@ final class Notices {
 
     var isEmpty: Bool { items.isEmpty }
 
-    func show(_ news: VaultNews, _ v: Vault) {
+    func show(_ item: Item, resumesDialog: Bool = false) {
+        let v = item.vault, id = v.cfg.id
         guard store.activeVault(matching: v) != nil else { return }
-        let id = v.cfg.id
-        if snoozed[id]?.suppresses(news, failure: store.failures[id]) == true { return }
-        snoozed[id] = nil
-        // The open panel says it on the vault's card.
-        if StatusPanel.shared.isShown { return remove(v) }
-        SupportPrompt.interrupted()
+        if snoozed[id]?.suppresses(item.news, failure: store.failures[id]) == true {
+            // A held-back notification is a separate attempt, even after a dialog snooze.
+            let held = resumesDialog ? Item(item.news, v, changes: item.entry.refs["changes"]) : item
+            history?.suppressed(held.entry)
+            if resumesDialog { history?.record(item.id, .replaced) }
+            return
+        }
+        let former = snoozed.removeValue(forKey: id)?.item
+        let replaced = items.filter { $0.vault.cfg.id == id }
         items.removeAll { $0.vault.cfg.id == id }
-        items.insert(Item(news, v), at: 0)
+        if let former { history?.record(former.id, .replaced) }
+        for row in replaced { history?.record(row.id, .replaced) }
+
+        // The open panel says it on the vault's card.
+        if StatusPanel.shared.isShown {
+            draw()
+            history?.shown(item.entry, code: "panel")
+            return
+        }
+        SupportPrompt.interrupted()
+        items.insert(item, at: 0)
         pinned = false
         AccessibilityNotification.Announcement(Self.notice(items[0], close: {}).spoken).post() // VoiceOver doesn't notice a window that is never key
         draw()
+        history?.shown(item.entry)
     }
 
-    func remove(_ v: Vault) {
-        items.removeAll { $0.vault.cfg.id == v.cfg.id }
+    @discardableResult
+    func remove(_ id: UUID) -> Bool {
+        guard items.contains(where: { $0.id == id }) else { return false }
+        items.removeAll { $0.id == id }
         draw()
+        return true
     }
 
-    func invalidate(_ id: UUID) {
-        snoozed[id] = nil
+    func invalidate(_ vault: Vault) {
+        let id = vault.cfg.id
+        if let snooze = snoozed.removeValue(forKey: id) { history?.record(snooze.item.id, .gone) }
+        for item in items where item.vault.cfg.id == id { history?.record(item.id, .gone) }
         if items.contains(where: { $0.vault.cfg.id == id }) {
             items.removeAll { $0.vault.cfg.id == id }
             draw()
         }
+        if let pending = VaultNotices.DialogSnooze(loadState(vault))?.id { history?.record(pending, .gone) }
     }
 
     static let snoozeOptions: [(label: String, seconds: TimeInterval)] = [
@@ -201,7 +230,8 @@ final class Notices {
         guard let item = items.first(where: { $0.vault.cfg.id == id && $0.news.canSnooze }) else { return }
         let until = Date().addingTimeInterval(seconds)
         snoozed[id] = Snooze(item: item, until: until)
-        remove(item.vault)
+        remove(item.id)
+        history?.record(item.id, .snoozed(until))
         scheduleWake(id, until: until, at: until)
     }
 
@@ -218,6 +248,7 @@ final class Notices {
         guard let vault = store.activeVault(matching: original),
               let app = NSApp.delegate as? AppDelegate else {
             snoozed[id] = nil
+            history?.record(snooze.item.id, .gone)
             return
         }
         if StatusPanel.shared.isShown || store.busy[id] != nil {
@@ -228,13 +259,19 @@ final class Notices {
             let status = currentStatus(vault)
             DispatchQueue.main.async {
                 guard let self, let entry = self.snoozed[id], entry.until == until else { return }
-                guard let active = store.activeVault(matching: original),
-                      let news = entry.news(at: Date(), status: status, failure: store.failures[id]) else {
+                guard let active = store.activeVault(matching: original) else {
                     self.snoozed[id] = nil
+                    self.history?.record(entry.item.id, .gone)
+                    return
+                }
+                guard let news = entry.news(at: Date(), status: status, failure: store.failures[id]) else {
+                    self.snoozed[id] = nil
+                    self.history?.record(entry.item.id, .clean)
                     return
                 }
                 if case .reminder = news, active.cfg.notify != .banner {
                     self.snoozed[id] = nil
+                    self.history?.record(entry.item.id, .off)
                     return
                 }
                 if StatusPanel.shared.isShown || store.busy[id] != nil {
@@ -242,7 +279,7 @@ final class Notices {
                     return
                 }
                 self.snoozed[id] = nil
-                self.show(news, active)
+                self.show(entry.waking(with: news, vault: active))
             }
         }
     }
@@ -291,7 +328,13 @@ final class Notices {
             floats.attach(p) { [weak self] in self?.overMenu = $0 }
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         }
-        host.rootView = AnyView(Self.view(items, block: block, pinned: pinned, agentCopy: agentCopy, close: { [weak self] in self?.remove($0) }, pin: { [weak self] in self?.pinned.toggle(); self?.draw() },
+        host.rootView = AnyView(Self.view(items, block: block, pinned: pinned, agentCopy: agentCopy,
+                                          remove: { [weak self] in self?.remove($0.id) },
+                                          closed: { [weak self] item in
+                                              if self?.remove(item.id) == true { self?.history?.record(item.id, .closed) }
+                                          },
+                                          acted: { [weak self] in self?.history?.record($0.id, .acted($1)) },
+                                          pin: { [weak self] in self?.pinned.toggle(); self?.draw() },
                                           hover: { [weak self] in self?.overCard = $0 },
                                           snooze: { [weak self] in self?.snooze($0.vault.cfg.id, for: $1) }).environment(\.pdFloats, floats.floats))
         if isNew { panel?.orderFrontRegardless() }
@@ -300,9 +343,11 @@ final class Notices {
     private func tick() {
         guard !overCard, !overMenu, !pinned, !move.isDragging, SupportPrompt.idleSeconds() < 60 else { return }
         for i in items.indices { items[i].left? -= 1 }
-        guard items.contains(where: { $0.left ?? 1 <= 0 }) else { return }
+        let expired = items.filter { $0.left ?? 1 <= 0 }
+        guard !expired.isEmpty else { return }
         items.removeAll { $0.left ?? 1 <= 0 }
         draw()
+        for item in expired { history?.record(item.id, .timedOut) }
     }
 
     private func hide() {
@@ -321,23 +366,29 @@ final class Notices {
     // MARK: what they say
 
     static func view(_ items: [Item], block: PDNoticeBlock, pinned: Bool = false, open: Bool = false,
-                     agentCopy: AgentCopyFeedback = AgentCopyFeedback(), close: @escaping (Vault) -> Void = { _ in }, pin: @escaping () -> Void = {},
+                     agentCopy: AgentCopyFeedback = AgentCopyFeedback(), remove: @escaping (Item) -> Void = { _ in },
+                     closed: @escaping (Item) -> Void = { _ in }, acted: ((Item, VaultNoticeAction) -> Void)? = nil,
+                     pin: @escaping () -> Void = {},
                      hover: @escaping (Bool) -> Void = { _ in }, snooze: @escaping (Item, TimeInterval) -> Void = { _, _ in }) -> some View {
         VaultNoticeContent(agentCopy: agentCopy) {
             cards(items, block: block, pinned: pinned, open: open, agentCopy: agentCopy,
-                  close: close, pin: pin, hover: hover, snooze: snooze)
+                  remove: remove, closed: closed, acted: acted, pin: pin, hover: hover, snooze: snooze)
         }
     }
 
     private static func cards(_ items: [Item], block: PDNoticeBlock, pinned: Bool, open: Bool, agentCopy: AgentCopyFeedback,
-                              close: @escaping (Vault) -> Void, pin: @escaping () -> Void, hover: @escaping (Bool) -> Void,
+                              remove: @escaping (Item) -> Void, closed: @escaping (Item) -> Void,
+                              acted: ((Item, VaultNoticeAction) -> Void)?, pin: @escaping () -> Void, hover: @escaping (Bool) -> Void,
                               snooze: @escaping (Item, TimeInterval) -> Void) -> some View {
-        var rows = items.map { item in notice(item, snooze: { snooze(item, $0) }, agentCopy: agentCopy) { close(item.vault) } }
+        var rows = items.map { item in
+            notice(item, snooze: { snooze(item, $0) }, agentCopy: agentCopy, dismiss: { closed(item) },
+                   acted: acted.map { action in { action(item, $0) } }, close: { remove(item) })
+        }
         let view: PDNoticeView
         if items.count == 1 {
             if rows[0].title == rows[0].headline { rows[0].title = nil } // the card's headline has said it
             view = PDNoticeView(rows[0], style: items[0].news.isFailure ? .island : .capsule, compact: true, pinned: pinned, forceExpanded: open,
-                                onDismiss: { close(items[0].vault) }, onPin: pin, onHover: hover)
+                                onDismiss: { closed(items[0]) }, onPin: pin, onHover: hover)
         } else {
             let failed = items.contains { $0.news.isFailure }
             var all = PDNotice("\(items.count) vaults", role: failed ? .fix : .news, symbol: failed ? "exclamationmark.triangle.fill" : "folder")
@@ -348,7 +399,8 @@ final class Notices {
     }
 
     static func notice(_ item: Item, snooze: ((TimeInterval) -> Void)? = nil,
-                       agentCopy: AgentCopyFeedback = AgentCopyFeedback(), close: @escaping () -> Void) -> PDNotice {
+                       agentCopy: AgentCopyFeedback = AgentCopyFeedback(), dismiss: (() -> Void)? = nil,
+                       acted: ((VaultNoticeAction) -> Void)? = nil, close: @escaping () -> Void) -> PDNotice {
         let v = item.vault
         func addActions(_ notice: inout PDNotice, failure: VaultFailure? = nil, message: String? = nil) {
             for action in VaultNoticeAction.popup(for: item.news.kind) {
@@ -363,22 +415,34 @@ final class Notices {
                     let copied = agentCopy.copied == item.id
                     notice.actions.append(PDNoticeAction(copied ? "Copied" : action.title,
                         symbol: copied ? "checkmark" : action.symbol, display: .icon, tip: copied ? "Copied" : action.tip) {
-                        agentCopy.copy(event, for: v, id: item.id)
+                        if agentCopy.copy(event, for: v, id: item.id) { acted?(.agent) }
                     })
                 case .details:
                     guard let failure else { continue }
-                    notice.actions.append(PDNoticeAction(action.title, tip: action.tip) { copyText(failure.details) })
+                    notice.actions.append(PDNoticeAction(action.title, tip: action.tip) {
+                        if copyText(failure.details) { acted?(.details) }
+                    })
                 case .settings:
-                    notice.actions.append(PDNoticeAction(action.title, tip: action.tip) { close(); (NSApp.delegate as? AppDelegate)?.vaultSettings(v) })
+                    notice.actions.append(PDNoticeAction(action.title, tip: action.tip) {
+                        close()
+                        (NSApp.delegate as? AppDelegate)?.vaultSettings(v)
+                        acted?(.settings)
+                    })
                 case .commit, .commitAgain, .push:
                     notice.primary = PDNoticeAction(action.title, symbol: action.symbol, prominent: action.prominent, tip: action.tip,
                                                     short: action == .commit ? "Commit…" : nil) {
                         close()
                         guard let app = NSApp.delegate as? AppDelegate else { return }
                         switch action {
-                        case .commit: app.commit(v)
-                        case .commitAgain: app.commit(v, message ?? "")
-                        case .push: app.push(v)
+                        case .commit:
+                            if let acted { app.promptCommit(v, onShow: { acted(.commit) }) }
+                            else { app.commit(v) }
+                        case .commitAgain:
+                            app.commit(v, message ?? "")
+                            acted?(.commitAgain)
+                        case .push:
+                            app.push(v)
+                            acted?(.push)
                         default: break
                         }
                     }
@@ -388,7 +452,7 @@ final class Notices {
         func made(_ state: String, _ role: PDRole, _ symbol: String, _ headline: String) -> PDNotice {
             var n = PDNotice(state, role: role, symbol: symbol)
             (n.headline, n.title, n.id) = (headline, headline, v.statePath)
-            n.close = PDNoticeAction("Close", tip: "Close this; nothing else changes", run: close)
+            n.close = PDNoticeAction("Close", tip: "Close this; nothing else changes", run: dismiss ?? close)
             return n
         }
         func failed(_ headline: String, _ f: VaultFailure, message: String? = nil) -> PDNotice {
@@ -396,7 +460,7 @@ final class Notices {
             (n.title, n.quote, n.quoteLines) = (f.plain, f.details, 4)
             n.context = headline
             n.urgent = true // open in the block: it needs reading
-            n.copy = { copyText($0) }
+            n.copy = { if copyText($0) { acted?(.details) } }
             addActions(&n, failure: f, message: message)
             return n
         }
@@ -439,8 +503,8 @@ final class AgentCopyFeedback: ObservableObject {
 
     init(copied: UUID? = nil) { self.copied = copied }
 
-    @MainActor func copy(_ event: VaultAgentEvent, for vault: Vault, id: UUID) {
-        guard copyText(event.prompt(for: vault)) else { return }
+    @MainActor @discardableResult func copy(_ event: VaultAgentEvent, for vault: Vault, id: UUID) -> Bool {
+        guard copyText(event.prompt(for: vault)) else { return false }
         copied = id
         AccessibilityNotification.Announcement("Copied").post()
         clear?.cancel()
@@ -448,6 +512,7 @@ final class AgentCopyFeedback: ObservableObject {
             try? await Task.sleep(for: .seconds(2))
             if !Task.isCancelled { self?.copied = nil }
         }
+        return true
     }
 }
 

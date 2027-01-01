@@ -21,14 +21,28 @@ func changeLine(_ line: String) -> String {
 
 func runScheduledCheck(_ v: Vault) {
     var s = loadState(v)
-    let fp = fingerprint(v)
-    guard step(&s, fp, Date(), v.cfg) else { saveState(v, s); return }
+    let probe = Result { try pendingChanges(v) }
+    let pending = try? probe.get()
+    let fp = pending?.tree
+    let history = AppDelegate.isRunning ? store.notices : nil
+    let previous = VaultNotices.DialogSnooze(s)
+    let due = step(&s, fp, Date(), v.cfg)
+    if let previous {
+        if case .success(nil) = probe, let history { history.record(previous.id, .clean) }
+        else { previous.save(in: &s) } // Without a successful Git check, the watcher still has something to follow up.
+    }
+    guard due else { saveState(v, s); return }
 
+    let changesRef = pending.map { VaultNotices.changeRef(base: $0.base, tree: $0.tree) }
+    let returning = history != nil && previous?.matches(changesRef) == true ? previous?.id : nil
+    if let previous, returning == nil { history?.record(previous.id, .replaced) }
+    let noticeID = returning ?? UUID()
     let lines = statusLines(v)
     noteReminder(v, conflict: lines.contains { changeLine($0).hasPrefix("Conflict: ") })
     usageCount("reminders")
     if v.cfg.notify == .banner { // a banner can't take an answer: treat it like a dismissed dialog
-        notify(.reminder(files: lines.count), v)
+        notify(.reminder(files: lines.count), v, id: noticeID, changes: changesRef, resumesDialog: returning != nil)
+        if history != nil { VaultNotices.DialogSnooze.clear(in: &s) }
         logLine("\(v.name): reminder banner, \(lines.count) files")
         s["due"] = isoString(nextDaily(Date(), v.cfg))
         saveState(v, s)
@@ -37,8 +51,11 @@ func runScheduledCheck(_ v: Vault) {
     logLine("\(v.name): reminder dialog, \(lines.count) files")
     let shown = lines.prefix(15).map(changeLine).joined(separator: "\n")
     let changes = shown + (lines.count > 15 ? "\n… and \(lines.count - 15) more" : "")
-    let (button, msg, snoozeUntil) = askMain(v, changes, files: lines.count)
+    let item = history.map { _ in Notices.Item(.reminder(files: lines.count), v, id: noticeID, changes: changesRef) }
+    let (button, msg, snoozeUntil) = askMain(v, changes, files: lines.count, item: item, history: history)
     let now = Date()
+    if let item { history?.record(item.id, .dialogAnswer(button, until: snoozeUntil), at: now) }
+    if history != nil { VaultNotices.DialogSnooze.clear(in: &s) }
     if button == "Commit" { setBusy(v, commitWords(v)) }
     defer { setBusy(v, nil) }
     switch button {
@@ -50,6 +67,7 @@ func runScheduledCheck(_ v: Vault) {
     case "Snooze":
         usageCount("snoozes")
         s["due"] = isoString(snoozeUntil)
+        if let item { VaultNotices.DialogSnooze(id: item.id, changes: changesRef).save(in: &s) }
     default: // dismissed / timed out / commit failed -> next daily reminder
         s["due"] = isoString(nextDaily(now, v.cfg))
     }
