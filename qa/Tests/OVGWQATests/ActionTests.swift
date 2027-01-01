@@ -111,13 +111,13 @@ import XCTest
         func notice(_ news: VaultNews) -> PDNotice { Notices.notice(Notices.Item(news, beta)) { closed += 1 } }
         commitByHand(beta, "n1.md")
         let pushFailed = notice(.pushFailed(VaultFailure(ofCommit: false, plain: "QA plain", details: "QA push details"), justCommitted: false))
-        XCTAssertEqual([pushFailed.primary?.title ?? ""] + pushFailed.actions.map(\.title), ["Push Again", "Copy Details", "Vault Settings…"])
+        XCTAssertEqual([pushFailed.primary?.title ?? ""] + pushFailed.actions.map(\.title), ["Push Again", "Copy Details", "Vault Settings…", "Copy for Agent"])
         press("notice: Push Again", ["push Beta"]) { pushFailed.primary?.run?() }
         XCTAssertEqual(closed, 1)
         XCTAssertEqual(remoteTip(beta), head(beta))
         press("notice: Copy Details", []) { pushFailed.actions.first?.run?() }
         XCTAssertEqual(pasteboard.string(forType: .string), "QA push details")
-        press("notice: Vault Settings…", ["vaultSettings Beta"]) { pushFailed.actions.last?.run?() }
+        press("notice: Vault Settings…", ["vaultSettings Beta"]) { pushFailed.actions.first { $0.title == "Vault Settings…" }?.run?() }
 
         write(beta, "n2.md")
         let commitFailed = notice(.commitFailed(VaultFailure(ofCommit: true, plain: "QA plain", details: "QA commit details"), message: "QA same message"))
@@ -127,7 +127,7 @@ import XCTest
         XCTAssertEqual(remoteSubject(beta), "QA same message")
         press("notice: Copy Details", []) { commitFailed.actions.first?.run?() }
         XCTAssertEqual(pasteboard.string(forType: .string), "QA commit details")
-        press("notice: Vault Settings…", ["vaultSettings Beta"]) { commitFailed.actions.last?.run?() }
+        press("notice: Vault Settings…", ["vaultSettings Beta"]) { commitFailed.actions.first { $0.title == "Vault Settings…" }?.run?() }
 
         XCTAssertEqual(alphaNow(), untouched, "Alpha was never asked for anything")
         evidence("then-presses.txt", log.joined(separator: "\n") + "\ngit push runs after two presses: 1 expected\nAlpha after: \(alphaNow())")

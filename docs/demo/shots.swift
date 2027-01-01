@@ -25,7 +25,7 @@ import SwiftUI
         for n in 0...message.count {
             let input = DialogInput()
             input.text = String(message.prefix(n))
-            shots.append(("dialog-\(n)", AnyView(ReminderView(name: "Notes", changes: "Modified: Reading list.md\nNew: Daily/\nNew: Projects/", choices: ["1 hour", "3 hours"], input: input)
+            shots.append(("dialog-\(n)", AnyView(ReminderView(vault: Vault(path: "/example/Notes", statePath: ""), changes: "Modified: Reading list.md\nNew: Daily/\nNew: Projects/", choices: ["1 hour", "3 hours"], files: 3, input: input)
                 .sharedLook().clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous)))))
         }
         let windows = shots.map { _, view in

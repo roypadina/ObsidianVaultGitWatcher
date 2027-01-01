@@ -9,6 +9,14 @@ enum VaultNews {
     case pushFailed(VaultFailure, justCommitted: Bool), commitFailed(VaultFailure, message: String)
     case reminder(files: Int)
 
+    func agentEvent(at: Date) -> VaultAgentEvent? {
+        switch self {
+        case .pushFailed(let failure, _), .commitFailed(let failure, _): return .failure(failure)
+        case .reminder(let files) where files > 0: return .reminder(files: files, at: at)
+        default: return nil
+        }
+    }
+
     var isFailure: Bool { switch self { case .pushFailed, .commitFailed: true; default: false } }
     var canSnooze: Bool { switch self { case .reminder: true; default: isFailure } }
 
@@ -49,6 +57,7 @@ final class Notices {
 
     struct Item {
         let vault: Vault, news: VaultNews
+        let id = UUID(), at = Date()
         /// Seconds left on screen, counted only while someone is at the Mac and the pointer is elsewhere. nil: until it is closed.
         var left: Int?
 
@@ -84,6 +93,7 @@ final class Notices {
     private var timer: Timer?
     private let floats = PDFloatPanels(theme: Theme.look)
     private let block = PDNoticeBlock(compact: true)
+    private let agentCopy = AgentCopyFeedback()
     private var pinned = false, overCard = false, overMenu = false
 
     private init() {
@@ -223,7 +233,7 @@ final class Notices {
             floats.attach(p) { [weak self] in self?.overMenu = $0 }
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         }
-        host.rootView = AnyView(Self.view(items, block: block, pinned: pinned, close: { [weak self] in self?.remove($0) }, pin: { [weak self] in self?.pinned.toggle(); self?.draw() },
+        host.rootView = AnyView(Self.view(items, block: block, pinned: pinned, agentCopy: agentCopy, close: { [weak self] in self?.remove($0) }, pin: { [weak self] in self?.pinned.toggle(); self?.draw() },
                                           hover: { [weak self] in self?.overCard = $0 },
                                           snooze: { [weak self] in self?.snooze($0.vault.cfg.id, for: $1) }).environment(\.pdFloats, floats.floats))
         if isNew { panel?.orderFrontRegardless() }
@@ -252,9 +262,19 @@ final class Notices {
 
     // MARK: what they say
 
-    static func view(_ items: [Item], block: PDNoticeBlock, pinned: Bool = false, open: Bool = false, close: @escaping (Vault) -> Void = { _ in }, pin: @escaping () -> Void = {},
+    static func view(_ items: [Item], block: PDNoticeBlock, pinned: Bool = false, open: Bool = false,
+                     agentCopy: AgentCopyFeedback = AgentCopyFeedback(), close: @escaping (Vault) -> Void = { _ in }, pin: @escaping () -> Void = {},
                      hover: @escaping (Bool) -> Void = { _ in }, snooze: @escaping (Item, TimeInterval) -> Void = { _, _ in }) -> some View {
-        var rows = items.map { item in notice(item, snooze: { snooze(item, $0) }) { close(item.vault) } }
+        VaultNoticeContent(agentCopy: agentCopy) {
+            cards(items, block: block, pinned: pinned, open: open, agentCopy: agentCopy,
+                  close: close, pin: pin, hover: hover, snooze: snooze)
+        }
+    }
+
+    private static func cards(_ items: [Item], block: PDNoticeBlock, pinned: Bool, open: Bool, agentCopy: AgentCopyFeedback,
+                              close: @escaping (Vault) -> Void, pin: @escaping () -> Void, hover: @escaping (Bool) -> Void,
+                              snooze: @escaping (Item, TimeInterval) -> Void) -> some View {
+        var rows = items.map { item in notice(item, snooze: { snooze(item, $0) }, agentCopy: agentCopy) { close(item.vault) } }
         let view: PDNoticeView
         if items.count == 1 {
             if rows[0].title == rows[0].headline { rows[0].title = nil } // the card's headline has said it
@@ -269,12 +289,23 @@ final class Notices {
         return view.environment(\.pdTheme, Theme.look)
     }
 
-    static func notice(_ item: Item, snooze: ((TimeInterval) -> Void)? = nil, close: @escaping () -> Void) -> PDNotice {
+    static func notice(_ item: Item, snooze: ((TimeInterval) -> Void)? = nil,
+                       agentCopy: AgentCopyFeedback = AgentCopyFeedback(), close: @escaping () -> Void) -> PDNotice {
         let v = item.vault
         let snoozeAction = snooze.map { snooze in
             PDNoticeAction("Snooze", display: .title, tip: "Show this pop-up again later", menu: snoozeOptions.map { option in
                 PDMenuItem(option.label) { snooze(option.seconds) }
             })
+        }
+        func addExtras(_ notice: inout PDNotice) {
+            if let snoozeAction { notice.actions.append(snoozeAction) }
+            if let event = item.news.agentEvent(at: item.at) {
+                let copied = agentCopy.copied == item.id
+                notice.actions.append(PDNoticeAction(copied ? "Copied" : AgentCopyFeedback.title,
+                    symbol: copied ? "checkmark" : "doc.on.doc", display: .icon, tip: copied ? "Copied" : AgentCopyFeedback.tip) {
+                    agentCopy.copy(event, for: v, id: item.id)
+                })
+            }
         }
         func made(_ state: String, _ role: PDRole, _ symbol: String, _ headline: String) -> PDNotice {
             var n = PDNotice(state, role: role, symbol: symbol)
@@ -287,11 +318,11 @@ final class Notices {
             (n.title, n.quote, n.quoteLines) = (f.plain, f.details, 4)
             n.context = headline
             n.urgent = true // open in the block: it needs reading
-            n.copy = copyText
+            n.copy = { copyText($0) }
             n.primary = PDNoticeAction(again, symbol: "arrow.clockwise", prominent: true, tip: tip) { close(); (NSApp.delegate as? AppDelegate).map(run) }
             n.actions = [PDNoticeAction("Copy Details", tip: "Copy what git said") { copyText(f.details) },
                          PDNoticeAction("Vault Settings…", tip: "Open this vault's settings") { close(); (NSApp.delegate as? AppDelegate)?.vaultSettings(v) }]
-            if let snoozeAction { n.actions.append(snoozeAction) }
+            addExtras(&n)
             return n
         }
         switch item.news {
@@ -311,16 +342,45 @@ final class Notices {
             var n = made("Reminder", .turn, "tray.full.fill", "\(v.name): \(files) file\(files == 1 ? "" : "s") uncommitted")
             n.behavior = .alwaysOpen
             n.primary = PDNoticeAction("Commit…", symbol: "checkmark", prominent: true, tip: "Write a message and commit", short: "Commit…") { close(); (NSApp.delegate as? AppDelegate)?.commit(v) }
-            if let snoozeAction { n.actions.append(snoozeAction) }
+            addExtras(&n)
             return n
         }
     }
 }
 
-/// Where "Copy Details" writes; a test points it at its own pasteboard.
+private struct VaultNoticeContent<Content: View>: View {
+    @ObservedObject var agentCopy: AgentCopyFeedback
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+}
+
+final class AgentCopyFeedback: ObservableObject {
+    static let title = "Copy for Agent"
+    static let tip = "Copy a prompt for an agent session that is already running"
+    static let receipt = "Copied. Paste it into an agent's session."
+
+    @Published private(set) var copied: UUID?
+    private var clear: Task<Void, Never>?
+
+    init(copied: UUID? = nil) { self.copied = copied }
+
+    @MainActor func copy(_ event: VaultAgentEvent, for vault: Vault, id: UUID) {
+        guard copyText(event.prompt(for: vault)) else { return }
+        copied = id
+        AccessibilityNotification.Announcement("Copied").post()
+        clear?.cancel()
+        clear = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { self?.copied = nil }
+        }
+    }
+}
+
+/// Where "Copy Details" and "Copy for Agent" write; a test points it at its own pasteboard.
 var copyPasteboard = NSPasteboard.general
 
-func copyText(_ text: String) {
+@discardableResult func copyText(_ text: String) -> Bool {
     copyPasteboard.clearContents()
-    copyPasteboard.setString(text, forType: .string)
+    return copyPasteboard.setString(text, forType: .string)
 }

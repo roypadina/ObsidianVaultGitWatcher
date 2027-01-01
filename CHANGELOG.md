@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Copy for Agent** copies a vault problem or reminder and read-only Git commands to paste into an agent session.
+
 ## [0.8.0] - 2026-12-31
 
 ### Added

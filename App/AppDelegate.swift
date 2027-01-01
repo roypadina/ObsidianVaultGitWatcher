@@ -21,6 +21,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var deadlineTimer: Timer?
     var safetyNetTimer: Timer?
     let watcher = VaultWatcher()
+    let agentCopy = AgentCopyFeedback()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.isRunning = true
@@ -284,10 +285,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 sub.addItem(.separator())
             }
         }
+        if VaultAgentEvent.current(v, s, failure: store.failures[v.cfg.id], busy: busy != nil) != nil {
+            let copied = agentCopy.copied == v.cfg.id
+            let item = addItem(sub, copied ? "Copied" : AgentCopyFeedback.title, #selector(copyForAgent), v)
+            item.image = NSImage(systemSymbolName: copied ? "checkmark" : "doc.on.doc", accessibilityDescription: nil)
+            item.toolTip = copied ? "Copied" : AgentCopyFeedback.tip
+            sub.addItem(.separator())
+        }
         addItem(sub, "Open vault folder", #selector(openFolder), v)
         addItem(sub, "Open in Obsidian", #selector(openObsidian), v)
         addItem(sub, "Vault Settings…", #selector(openSettings), v)
         return sub
+    }
+
+    @objc func copyForAgent(_ sender: NSMenuItem) {
+        let old = vault(sender)
+        guard let v = store.activeVault(matching: old), let status = store.statuses[v.cfg.id],
+              let event = VaultAgentEvent.current(v, status, failure: store.failures[v.cfg.id], busy: store.busy[v.cfg.id] != nil)
+        else { return }
+        MainActor.assumeIsolated { agentCopy.copy(event, for: v, id: v.cfg.id) }
+        sender.title = "Copied"
+        sender.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+        sender.toolTip = "Copied"
     }
 
     func snoozeMenu(_ v: Vault) -> NSMenu {

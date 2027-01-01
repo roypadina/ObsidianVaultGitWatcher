@@ -167,6 +167,7 @@ struct PanelView: View {
             .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in move(press.key == .upArrow ? -1 : 1, vaults) }
             .onKeyPress(.return, phases: .down) { _ in act(vaults) }
             .onKeyPress(.space, phases: .down) { _ in openMenu(vaults) }
+            if let app { AgentCopyReceipt(feedback: app.agentCopy) }
             footer
         }
         .frame(width: Self.width).frame(maxHeight: room)
@@ -250,6 +251,18 @@ struct PanelView: View {
         }
         .padding(.horizontal, PDSpace.edge).padding(.vertical, 9)
         .overlay(alignment: .top) { Rectangle().fill(theme.stroke).frame(height: 1) }
+    }
+}
+
+private struct AgentCopyReceipt: View {
+    @ObservedObject var feedback: AgentCopyFeedback
+
+    var body: some View {
+        if feedback.copied != nil {
+            PDDone(AgentCopyFeedback.receipt)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, PDSpace.edge).padding(.bottom, PDSpace.inner)
+        }
     }
 }
 
@@ -386,7 +399,7 @@ struct VaultCard: View {
 
     // The dialog is as big as its content: nothing is pushed down by the hidden title bar, and it can be dragged and typed in.
     _ = NSApplication.shared
-    let dialog = dialogPanel("Notes", ReminderView(name: "Notes", changes: "New: a.md", choices: ["1 hour"], input: DialogInput()))
+    let dialog = dialogPanel("Notes", ReminderView(vault: Vault(path: "/example/Notes", statePath: ""), changes: "New: a.md", choices: ["1 hour"], files: 1, input: DialogInput()))
     let host = dialog.contentView!
     host.layoutSubtreeIfNeeded()
     precondition(host.frame.height == host.fittingSize.height.rounded(.up) && host.frame.height == dialog.frame.height && dialog.canBecomeKey && !dialog.canBecomeMain && dialog.isMovableByWindowBackground,
@@ -407,7 +420,7 @@ struct VaultCard: View {
     let menu = app.buildMenu([(v, Status(state: "pending", files: 1, unpushed: 2))], supportShowing: false, feedbackShowing: false)
     precondition(titles(menu) == ["Notes — 1 file uncommitted, 2 commits to push", "-", "Check for Updates…", "Settings…", "-", "Report a Bug…", "⌥Show Feedback Prompt Now", "Request a Feature…", "-",
                                   "About \(appName)", "Support on Ko-fi ☕", "⌥Show Support Prompt Now", "Quit \(appName)"], "menu: \(titles(menu))")
-    precondition(titles(menu.items[0].submenu!) == ["Commit & push…", "Snooze…", "Skip these changes", "-", "Push 2 commits", "-", "Open vault folder", "Open in Obsidian", "Vault Settings…"], "vault menu")
+    precondition(titles(menu.items[0].submenu!) == ["Commit & push…", "Snooze…", "Skip these changes", "-", "Push 2 commits", "-", "Copy for Agent", "-", "Open vault folder", "Open in Obsidian", "Vault Settings…"], "vault menu")
     precondition(titles(app.snoozeMenu(v)) == ["1 hour", "3 hours", "Custom…", untilLabel(v.cfg)], "snooze menu")
     let cards = titles(app.buildMenu([], supportShowing: true, feedbackShowing: true))
     precondition(cards.prefix(10) == ["Feedback for \(appName)", "Report a Bug…", "Request a Feature…", "Not Now", "Don't Ask Again", "-", "Support \(appName)", "Tip a Coffee on Ko-fi ☕", "Ask Me in 2 Weeks", "Don't Ask Again"], "cards' answers")

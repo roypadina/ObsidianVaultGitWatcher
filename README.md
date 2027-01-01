@@ -244,6 +244,8 @@ update needs no `xattr` step. Homebrew users can also run `brew upgrade --cask o
 
 Drag a vault pop-up to move it. Use **Snooze** to see a failure or reminder again in 15 minutes, an hour or four hours if it still needs attention.
 
+Choose **Copy for Agent** from a vault’s menu, failure pop-up or reminder to paste the event and read-only Git commands into an agent session.
+
 ## Build from source
 
 ```bash

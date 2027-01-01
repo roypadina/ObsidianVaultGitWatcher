@@ -37,7 +37,7 @@ func runScheduledCheck(_ v: Vault) {
     logLine("\(v.name): reminder dialog, \(lines.count) files")
     let shown = lines.prefix(15).map(changeLine).joined(separator: "\n")
     let changes = shown + (lines.count > 15 ? "\n… and \(lines.count - 15) more" : "")
-    let (button, msg, snoozeUntil) = askMain(v, changes)
+    let (button, msg, snoozeUntil) = askMain(v, changes, files: lines.count)
     let now = Date()
     if button == "Commit" { setBusy(v, commitWords(v)) }
     defer { setBusy(v, nil) }

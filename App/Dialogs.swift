@@ -63,21 +63,36 @@ final class DialogInput: ObservableObject {
 
 /// The scheduled reminder: the changed files, a commit message, how long to snooze, and Commit / Snooze / Skip (also rendered by --snapshots).
 struct ReminderView: View {
-    let name: String, changes: String, choices: [String]
+    let vault: Vault, changes: String, choices: [String], files: Int
+    var at = Date()
+    @ObservedObject var agentCopy = AgentCopyFeedback()
     @ObservedObject var input: DialogInput
     @FocusState private var typing: Bool
     @Environment(\.pdTheme) private var theme
 
     var body: some View {
-        PDSheet("\(name) has uncommitted changes", icon: "tray.full.fill", role: .turn) {
+        PDSheet("\(vault.name) has uncommitted changes", icon: "tray.full.fill", role: .turn) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(verbatim: changes).font(PDType.meta).foregroundStyle(theme.ink).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 10).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: PDRadius.quote, style: .continuous).fill(theme.soft))
                 TextField("Commit message", text: $input.text, prompt: Text("Commit message (optional)")).textFieldStyle(.roundedBorder).labelsHidden().focused($typing)
-                Picker("Snooze for:", selection: $input.choice) {
-                    ForEach(choices.indices, id: \.self) { Text(verbatim: choices[$0]).tag($0) }
+                HStack(spacing: PDSpace.gap) {
+                    Picker("Snooze for:", selection: $input.choice) {
+                        ForEach(choices.indices, id: \.self) { Text(verbatim: choices[$0]).tag($0) }
+                    }
+                    if files > 0 {
+                        let copied = agentCopy.copied == vault.cfg.id
+                        let label = copied ? "Copied" : AgentCopyFeedback.title
+                        Button {
+                            agentCopy.copy(.reminder(files: files, at: at), for: vault, id: vault.cfg.id)
+                        } label: {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc").fixedSize()
+                        }
+                        .pdButton(tip: copied ? "Copied" : AgentCopyFeedback.tip)
+                        .accessibilityLabel(label)
+                    }
                 }
             }
         } buttons: {
@@ -125,16 +140,16 @@ func snoozeChoices(_ v: Vault) -> [SnoozeChoice] {
 }
 
 /// The scheduled reminder: shows ReminderView; auto-dismisses after an hour.
-func askMain(_ v: Vault, _ changes: String) -> (button: String, message: String, snoozeUntil: Date) {
+func askMain(_ v: Vault, _ changes: String, files: Int) -> (button: String, message: String, snoozeUntil: Date) {
     // AppKit must run on main; the scheduled check calls this from AppDelegate.checkQueue.
-    if !Thread.isMainThread { return DispatchQueue.main.sync { askMain(v, changes) } }
+    if !Thread.isMainThread { return DispatchQueue.main.sync { askMain(v, changes, files: files) } }
     return MainActor.assumeIsolated {
         let choices = snoozeChoices(v), input = DialogInput()
         // abortModal() is the documented way to end runModal() from a timer -> returns .abort
         let timeout = Timer(timeInterval: 3600, repeats: false) { _ in MainActor.assumeIsolated { NSApplication.shared.abortModal() } }
         RunLoop.main.add(timeout, forMode: .modalPanel)
         NSApplication.shared.activate()
-        let response = runDialog("\(v.name) has uncommitted changes", ReminderView(name: v.name, changes: changes, choices: choices.map(\.title), input: input))
+        let response = runDialog("\(v.name) has uncommitted changes", ReminderView(vault: v, changes: changes, choices: choices.map(\.title), files: files, input: input))
         timeout.invalidate()
 
         let msg = input.text.trimmingCharacters(in: .whitespacesAndNewlines)

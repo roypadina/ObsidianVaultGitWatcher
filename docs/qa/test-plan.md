@@ -105,6 +105,12 @@ What a press does, when it is offered, and what is said after it.
 - Was: the notice held the vault as it was when the notice was made; `run` now looks it up by id.
 - Evidence: AppDelegate.swift `run`; Notices.swift `Notices.notice`.
 
+#### A-05 | P1 | it | GUARD | Copy for Agent gives the selected vault's event and preserves its state
+- Given: a clean vault, a vault with a changed note, a failure notice, a banner reminder, a reminder dialog and a private pasteboard.
+- When: Copy for Agent is picked from the vault menus and pressed in a failure, banner or dialog.
+- Then: the copy has the selected vault, the reason or changed-file count, and read-only Git commands for its literal folder. The repository, index, scheduled reminder and dialog text remain as they were. Clean and busy vaults have no copy item.
+- Evidence: CopyForAgent.swift, AppDelegate.swift, Dialogs.swift, Notices.swift.
+
 ### G — Commit and push
 
 The git work itself: nothing lost, nothing forced, true reasons.

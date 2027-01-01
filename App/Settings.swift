@@ -840,8 +840,8 @@ func snapshotSettings(to dir: String) {
         ("panel-first", panel([("Notes", nil), ("Journal", nil)]) { s, _ in s.checkedAt = nil }, nil),
         ("notice-done", notice([committed]), nil), ("notice-done-open", notice([committed], open: true), nil), ("notice-failed", notice([failed]), nil),
         ("notice-reminder", notice([Notices.Item(.reminder(files: 3), v)]), nil), ("notice-group", notice([failed, committed, Notices.Item(.reminder(files: 1), third)]), nil),
-        ("dialog", dialog(ReminderView(name: v.name, changes: changes, choices: snoozeChoices(v).map(\.title), input: input)), nil),
-        ("dialog-long", dialog(ReminderView(name: v.name, changes: (1...15).map { "Modified: Projects/2026/A rather long folder name/Note number \($0).md" }.joined(separator: "\n") + "\n… and 7 more", choices: ["1 hour"], input: message)), nil),
+        ("dialog", dialog(ReminderView(vault: v, changes: changes, choices: snoozeChoices(v).map(\.title), files: 3, input: input)), nil),
+        ("dialog-long", dialog(ReminderView(vault: v, changes: (1...15).map { "Modified: Projects/2026/A rather long folder name/Note number \($0).md" }.joined(separator: "\n") + "\n… and 7 more", choices: ["1 hour"], files: 22, input: message)), nil),
         ("prompt", dialog(PromptView(title: "Commit \(v.name) changes", message: "Commit message (empty: \"\(v.cfg.commitMessage)\"):", confirm: "Commit", fieldLabel: "Commit message", icon: "checkmark", input: message)), nil),
     ]
 }
